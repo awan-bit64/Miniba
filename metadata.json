@@ -1,0 +1,6 @@
+{
+  "name": "Miniba Atelier",
+  "description": "Miniklere sevgiyle hazırlanan doğal bebek tekstil ürünleri ve online etkileşimli stüdyo ile kişiye özel tasarlanan tişörtler.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

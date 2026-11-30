@@ -1,0 +1,89 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-ivory: #FAFBF6;
+  --color-stone-warm: #F2F4EB;
+  --color-sand: #DDE3CE;
+  --color-sage-soft: #C9D29F;
+  --color-olive: #587223;
+  --color-olive-dark: #435818;
+  --color-taupe: #5E684B;
+  --color-charcoal: #222916;
+  --color-obsidian: #263214;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    background-color: #F9FAF4;
+    color: #222916;
+  }
+
+  h1, h2, h3, .font-editorial {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Signature Miniba Botanical Organic Shapes */
+.shape-arch {
+  border-radius: 9999px 9999px 28px 28px;
+}
+
+.shape-arch-soft {
+  border-radius: 180px 180px 28px 28px;
+}
+
+.shape-leaf {
+  border-radius: 34px 12px 34px 12px;
+}
+
+.shape-leaf-lg {
+  border-radius: 56px 18px 56px 18px;
+}
+
+.shape-pebble {
+  border-radius: 28px 36px 26px 34px;
+}
+
+.bg-atelier-linen {
+  background-color: #F6F7F0;
+  background-image:
+    radial-gradient(circle at 12% 16%, rgba(201, 210, 159, 0.24), transparent 44%),
+    radial-gradient(circle at 88% 82%, rgba(201, 210, 159, 0.18), transparent 42%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Custom subtle scrollbars for designer panels */
+.atelier-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.atelier-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.atelier-scroll::-webkit-scrollbar-thumb {
+  background: #C9D29F;
+  border-radius: 9999px;
+}
+.atelier-scroll::-webkit-scrollbar-thumb:hover {
+  background: #587223;
+}
