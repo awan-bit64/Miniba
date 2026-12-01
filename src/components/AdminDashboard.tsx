@@ -1,18 +1,23 @@
 import { useEffect, useState } from 'react';
 import {
   BarChart3,
+  Bell,
   Check,
+  CheckCircle2,
   Download,
   FileText,
   Lock,
   LogOut,
+  Mail,
   Package,
   Palette,
   Plus,
+  Send,
   Settings,
   ShoppingBag,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import type {
   ApprovalStatus,
@@ -21,6 +26,7 @@ import type {
   CustomerReview,
   DesignTemplate,
   DiscountCode,
+  EmailNotificationRecord,
   FaqItem,
   FontOption,
   IntegrationStatus,
@@ -29,6 +35,7 @@ import type {
   LibraryPictureItem,
   OrderProductionStatus,
   OrderRecord,
+  OrderStatus,
   PricingConfig,
   Product,
   SiteContent,
@@ -43,13 +50,28 @@ import {
   PRODUCTION_STATUS_LABELS,
   PRODUCTION_STATUS_ORDER,
 } from '../i18n/translations';
+import {
+  ADMIN_PRIMARY_EMAIL,
+  localizeOrderStatus,
+  ORDER_STATUS_LIST,
+  ORDER_STATUS_META,
+} from '../utils/orderStatus';
+import {
+  getGoogleAccessToken,
+  getGoogleUser,
+  googleLogout,
+  googleSignIn,
+  initGoogleAuth,
+} from '../services/googleAuth';
 import { renderProductionTransparentPng } from '../utils/canvasExport';
+import { GoogleSignInButton } from './GoogleSignInButton';
 import { SafeImage } from './SafeImage';
 import { TShirtLiveMockup } from './TShirtLiveMockup';
 
 type AdminTab =
   | 'analytics'
   | 'orders'
+  | 'notifications'
   | 'products'
   | 'pricing'
   | 'library'
@@ -77,6 +99,8 @@ interface AdminDashboardData {
     createdAt: string;
     orderCount: number;
   }>;
+  emailNotifications: EmailNotificationRecord[];
+  adminEmail: string;
   integrations: IntegrationStatus;
   analytics: {
     totalRevenue: number;
@@ -107,16 +131,52 @@ export function AdminDashboard({
   const [statusChecked, setStatusChecked] = useState(false);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [envConfigured, setEnvConfigured] = useState(false);
+  const [configuredAdminEmail, setConfiguredAdminEmail] = useState(ADMIN_PRIMARY_EMAIL);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
+  const [googleAuthLoading, setGoogleAuthLoading] = useState(false);
 
-  const [tab, setTab] = useState<AdminTab>('analytics');
+  // Connected Gmail state (access token cached strictly in memory via googleAuth.ts)
+  const [gmailConnectedEmail, setGmailConnectedEmail] = useState<string | null>(
+    () => getGoogleUser()?.email || null
+  );
+  const [hasGmailToken, setHasGmailToken] = useState<boolean>(() => Boolean(getGoogleAccessToken()));
+
+  const [tab, setTab] = useState<AdminTab>('orders');
   const [data, setData] = useState<AdminDashboardData | null>(null);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
-  const [orderFilter, setOrderFilter] = useState<'all' | 'pending_approval'>('all');
+  const [orderFilter, setOrderFilter] = useState<'all' | 'pending_approval' | OrderStatus>('all');
   const [approvalNoteDraft, setApprovalNoteDraft] = useState('');
+
+  // WooCommerce-style Order Status Editor Drafts
+  const [orderStatusDraft, setOrderStatusDraft] = useState<OrderStatus>('pending');
+  const [statusNoteDraft, setStatusNoteDraft] = useState('');
+  const [notifyCustomerEmail, setNotifyCustomerEmail] = useState(true);
+  const [notifFilter, setNotifFilter] = useState<'all' | 'queued_for_gmail' | 'sent'>('all');
+  const [sendingGmail, setSendingGmail] = useState(false);
+
+  // Explicit Confirmation Modal state (MANDATORY before sending any Gmail email)
+  const [confirmDialog, setConfirmDialog] = useState<
+    | null
+    | {
+        kind: 'order_status';
+        order: OrderRecord;
+        nextStatus: OrderStatus;
+        note: string;
+        sendEmail: boolean;
+      }
+    | {
+        kind: 'dispatch_notifications';
+        notifications: EmailNotificationRecord[];
+      }
+    | {
+        kind: 'send_test_email';
+        adminEmail: string;
+      }
+  >(null);
+
   const [notice, setNotice] = useState<string | null>(null);
 
   // Local editable drafts
@@ -150,8 +210,22 @@ export function AdminDashboard({
 
   function showNotice(msg: string) {
     setNotice(msg);
-    setTimeout(() => setNotice((curr) => (curr === msg ? null : curr)), 3000);
+    setTimeout(() => setNotice((curr) => (curr === msg ? null : curr)), 4000);
   }
+
+  useEffect(() => {
+    const unsub = initGoogleAuth(
+      (user) => {
+        setGmailConnectedEmail(user.email || ADMIN_PRIMARY_EMAIL);
+        setHasGmailToken(true);
+      },
+      () => {
+        setGmailConnectedEmail(null);
+        setHasGmailToken(false);
+      }
+    );
+    return () => unsub();
+  }, []);
 
   useEffect(() => {
     fetch('/api/admin/status')
@@ -159,6 +233,7 @@ export function AdminDashboard({
       .then((s) => {
         setNeedsSetup(Boolean(s.needsSetup));
         setEnvConfigured(Boolean(s.envConfigured));
+        if (s.adminEmail) setConfiguredAdminEmail(s.adminEmail);
         setStatusChecked(true);
       })
       .catch(() => setStatusChecked(true));
@@ -177,6 +252,7 @@ export function AdminDashboard({
       setData(payload);
       setPricingDraft(payload.pricing);
       setContentDraft(payload.siteContent);
+      if (payload.adminEmail) setConfiguredAdminEmail(payload.adminEmail);
     }
   }
 
@@ -185,6 +261,54 @@ export function AdminDashboard({
       fetchDashboard(adminToken);
     }
   }, [adminToken]);
+
+  async function handleGoogleAdminSignIn() {
+    setAuthError(null);
+    setGoogleAuthLoading(true);
+    try {
+      const { user, accessToken } = await googleSignIn();
+      setGmailConnectedEmail(user.email || ADMIN_PRIMARY_EMAIL);
+      setHasGmailToken(true);
+
+      const res = await fetch('/api/admin/google-login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ accessToken }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setAuthError(
+          json.error ||
+            `Only ${configuredAdminEmail} is authorized to sign in as Admin.`
+        );
+        return;
+      }
+      onAdminTokenChange(json.token);
+      showNotice(`Connected as ${user.email || configuredAdminEmail} with Gmail enabled.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google Sign-In cancelled or failed.';
+      setAuthError(msg);
+    } finally {
+      setGoogleAuthLoading(false);
+    }
+  }
+
+  async function handleConnectGmailInsideAdmin() {
+    setGoogleAuthLoading(true);
+    try {
+      const { user } = await googleSignIn();
+      setGmailConnectedEmail(user.email || configuredAdminEmail);
+      setHasGmailToken(true);
+      showNotice(`Gmail connected (${user.email || configuredAdminEmail}).`);
+    } catch {
+      showNotice('Gmail connection was cancelled or failed.');
+    } finally {
+      setGoogleAuthLoading(false);
+    }
+  }
 
   async function handleAdminAuth(e: React.FormEvent) {
     e.preventDefault();
@@ -234,6 +358,178 @@ export function AdminDashboard({
     return res;
   }
 
+  async function sendNotificationIdsViaGmail(notificationIds: string[]): Promise<{
+    sentCount: number;
+    failedCount: number;
+    needsReconnect: boolean;
+  }> {
+    if (!adminToken) return { sentCount: 0, failedCount: notificationIds.length, needsReconnect: false };
+    const token = getGoogleAccessToken();
+    if (!token) {
+      return { sentCount: 0, failedCount: notificationIds.length, needsReconnect: true };
+    }
+
+    let sentCount = 0;
+    let failedCount = 0;
+    let needsReconnect = false;
+
+    for (const notificationId of notificationIds) {
+      const res = await fetch('/api/admin/email/send-via-gmail', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+          'X-Google-Access-Token': token,
+        },
+        body: JSON.stringify({ notificationId }),
+      });
+      if (res.status === 401) {
+        needsReconnect = true;
+        failedCount += 1;
+        setHasGmailToken(false);
+        break;
+      }
+      if (res.ok) {
+        sentCount += 1;
+      } else {
+        failedCount += 1;
+      }
+    }
+
+    await fetchDashboard(adminToken);
+    return { sentCount, failedCount, needsReconnect };
+  }
+
+  async function executeOrderStatusUpdate(
+    order: OrderRecord,
+    nextStatus: OrderStatus,
+    note: string,
+    sendEmail: boolean
+  ) {
+    if (!adminToken) return;
+    setSendingGmail(true);
+    try {
+      const res = await fetch(`/api/admin/orders/${order.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          orderStatus: nextStatus,
+          statusNote: note,
+          notifyCustomer: sendEmail,
+        }),
+      });
+      if (!res.ok) {
+        showNotice('Sipariş durumu güncellenemedi.');
+        return;
+      }
+      const json = (await res.json()) as {
+        order: OrderRecord;
+        statusEmailNotification?: EmailNotificationRecord | null;
+      };
+
+      setStatusNoteDraft('');
+
+      const notif = json.statusEmailNotification;
+      if (sendEmail && notif && notif.status !== 'sent' && getGoogleAccessToken()) {
+        const result = await sendNotificationIdsViaGmail([notif.id]);
+        if (result.sentCount > 0) {
+          showNotice(
+            `Order status updated to ${localizeOrderStatus(nextStatus, 'en')} and email sent to ${order.customerEmail} via Gmail.`
+          );
+          onStoreUpdated();
+          return;
+        }
+      }
+
+      await fetchDashboard(adminToken);
+      onStoreUpdated();
+
+      if (sendEmail && notif) {
+        showNotice(
+          notif.status === 'sent'
+            ? `Order status updated to ${localizeOrderStatus(nextStatus, 'en')} & email sent to ${order.customerEmail}.`
+            : `Order status updated to ${localizeOrderStatus(nextStatus, 'en')}. Email queued for Gmail dispatch (${order.customerEmail}).`
+        );
+      } else {
+        showNotice(`Order status updated to ${localizeOrderStatus(nextStatus, 'en')}.`);
+      }
+    } finally {
+      setSendingGmail(false);
+    }
+  }
+
+  async function executeConfirmedDialogAction(overrideSendEmail?: boolean) {
+    if (!confirmDialog) return;
+    const current = confirmDialog;
+    setConfirmDialog(null);
+
+    if (current.kind === 'order_status') {
+      await executeOrderStatusUpdate(
+        current.order,
+        current.nextStatus,
+        current.note,
+        overrideSendEmail !== undefined ? overrideSendEmail : current.sendEmail
+      );
+      return;
+    }
+
+    if (current.kind === 'dispatch_notifications') {
+      setSendingGmail(true);
+      try {
+        const ids = current.notifications.map((n) => n.id);
+        const res = await sendNotificationIdsViaGmail(ids);
+        if (res.needsReconnect) {
+          showNotice('Please connect Gmail (mohsin13awan@gmail.com) first to send emails.');
+        } else {
+          showNotice(
+            `Sent ${res.sentCount} email(s) via Gmail${res.failedCount ? ` (${res.failedCount} failed)` : ''}.`
+          );
+        }
+      } finally {
+        setSendingGmail(false);
+      }
+      return;
+    }
+
+    if (current.kind === 'send_test_email') {
+      if (!adminToken) return;
+      setSendingGmail(true);
+      try {
+        const res = await fetch('/api/admin/email/test', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+        });
+        if (!res.ok) {
+          showNotice('Could not create test notification.');
+          return;
+        }
+        const { notification } = (await res.json()) as { notification: EmailNotificationRecord };
+        if (notification.status === 'sent') {
+          await fetchDashboard(adminToken);
+          showNotice(`Test email sent to ${current.adminEmail} via SMTP.`);
+          return;
+        }
+        if (getGoogleAccessToken()) {
+          const sent = await sendNotificationIdsViaGmail([notification.id]);
+          if (sent.sentCount > 0) {
+            showNotice(`Test email sent directly to ${current.adminEmail} via Gmail!`);
+            return;
+          }
+        }
+        await fetchDashboard(adminToken);
+        showNotice(`Test notification queued for ${current.adminEmail}. Connect Gmail to send.`);
+      } finally {
+        setSendingGmail(false);
+      }
+    }
+  }
+
   async function handleDownloadServerProductionFile(url: string, filename: string) {
     if (!adminToken) return;
     const res = await fetch(url, {
@@ -281,11 +577,38 @@ export function AdminDashboard({
   // Gate: Admin Setup / Login Screen
   if (!adminToken) {
     return (
-      <div className="max-w-md mx-auto px-4 py-20">
-        <div className="p-8 bg-white border border-[#E6DFD5] space-y-5">
-          <div className="flex items-center gap-2.5 text-[#181614]">
-            <Lock className="w-5 h-5" />
+      <div className="max-w-md mx-auto px-4 py-16">
+        <div className="p-8 rounded-[28px] bg-white border border-[#DDE3CE] shadow-sm space-y-5">
+          <div className="flex items-center gap-2.5 text-[#263214]">
+            <Lock className="w-5 h-5 text-[#587223]" />
             <h1 className="font-editorial text-3xl">Atölye Yönetim Paneli</h1>
+          </div>
+
+          <div className="p-3.5 rounded-[18px] bg-[#F2F4EB] border border-[#C9D29F] text-xs text-[#263214] space-y-1">
+            <p className="font-semibold flex items-center gap-1.5">
+              <Mail className="w-3.5 h-3.5 text-[#587223]" />
+              <span>Connected Admin Inbox: {configuredAdminEmail}</span>
+            </p>
+            <p className="text-[11px] text-[#4A5438]">
+              Sign in with your connected Google account to access Admin & send order emails via Gmail.
+            </p>
+          </div>
+
+          <GoogleSignInButton
+            onClick={handleGoogleAdminSignIn}
+            disabled={googleAuthLoading}
+            label={
+              googleAuthLoading
+                ? 'Connecting Google...'
+                : `Sign in with Google (${configuredAdminEmail})`
+            }
+            className="w-full"
+          />
+
+          <div className="flex items-center gap-3 text-[11px] text-[#76825F]">
+            <span className="flex-1 h-px bg-[#E3E8D4]" />
+            <span>or sign in with admin password</span>
+            <span className="flex-1 h-px bg-[#E3E8D4]" />
           </div>
 
           {!statusChecked ? (
@@ -293,7 +616,7 @@ export function AdminDashboard({
           ) : (
             <form onSubmit={handleAdminAuth} className="space-y-4">
               {needsSetup ? (
-                <p className="text-xs text-[#4F4840] leading-relaxed bg-[#FAF8F5] border border-[#E6DFD5] p-3">
+                <p className="text-xs text-[#4F4840] leading-relaxed bg-[#FAFBF6] border border-[#DDE3CE] rounded-2xl p-3">
                   İlk kurulum: Henüz bir yönetici şifresi tanımlanmamış. Lütfen en az 8 karakterli
                   bir yönetici şifresi belirleyin (sunucuda güvenli biçimde şifrelenerek saklanır).
                 </p>
@@ -316,7 +639,7 @@ export function AdminDashboard({
                   minLength={needsSetup ? 8 : 1}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3.5 py-2.5 border border-[#D8CFC2] text-sm focus:outline-none focus:border-[#181614]"
+                  className="w-full px-3.5 py-2.5 rounded-2xl border border-[#D4DCC1] text-sm focus:outline-none focus:border-[#587223]"
                 />
               </div>
 
@@ -332,7 +655,7 @@ export function AdminDashboard({
                     minLength={8}
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="w-full px-3.5 py-2.5 border border-[#D8CFC2] text-sm focus:outline-none focus:border-[#181614]"
+                    className="w-full px-3.5 py-2.5 rounded-2xl border border-[#D4DCC1] text-sm focus:outline-none focus:border-[#587223]"
                   />
                 </div>
               )}
@@ -342,13 +665,13 @@ export function AdminDashboard({
               <button
                 type="submit"
                 disabled={authLoading}
-                className="w-full py-3 bg-[#181614] text-[#FAF8F5] text-xs font-medium hover:bg-[#2E2A26]"
+                className="w-full py-3 rounded-full bg-[#263214] text-[#FAFBF6] text-xs font-medium hover:bg-[#3A4A1F]"
               >
                 {authLoading
                   ? 'Doğrulanıyor...'
                   : needsSetup
-                  ? 'Yönetici Şifresi Oluştur & Giriş Yap'
-                  : 'Yönetim Paneline Giriş Yap'}
+                    ? 'Yönetici Şifresi Oluştur & Giriş Yap'
+                    : 'Yönetim Paneline Giriş Yap'}
               </button>
             </form>
           )}
@@ -369,18 +692,38 @@ export function AdminDashboard({
     (o) => o.requiresApproval && (o.approvalStatus === 'pending_approval' || !o.approvalStatus)
   );
   const displayedOrders =
-    orderFilter === 'pending_approval' ? pendingApprovalOrders : data.orders;
+    orderFilter === 'all'
+      ? data.orders
+      : orderFilter === 'pending_approval'
+        ? pendingApprovalOrders
+        : data.orders.filter((o) => o.orderStatus === orderFilter);
   const selectedOrder =
     displayedOrders.find((o) => o.id === selectedOrderId) || displayedOrders[0] || null;
   const money = (v: number) => formatPrice(v, currency, lang, data.pricing.exchangeRates);
 
+  const queuedEmailCount = (data.emailNotifications || []).filter(
+    (n) => n.status === 'queued_for_gmail' || n.status === 'failed'
+  ).length;
+  const displayedNotifications = (data.emailNotifications || []).filter((n) =>
+    notifFilter === 'all'
+      ? true
+      : notifFilter === 'sent'
+        ? n.status === 'sent'
+        : n.status !== 'sent'
+  );
+
   const navTabs: Array<{ id: AdminTab; label: string; icon: typeof BarChart3 }> = [
-    { id: 'analytics', label: 'Analitik', icon: BarChart3 },
     {
       id: 'orders',
       label: `Siparişler (${data.orders.length})${pendingApprovalOrders.length ? ` · ${pendingApprovalOrders.length} Onay` : ''}`,
       icon: Package,
     },
+    {
+      id: 'notifications',
+      label: `E-posta & Gmail${queuedEmailCount ? ` (${queuedEmailCount})` : ''}`,
+      icon: Bell,
+    },
+    { id: 'analytics', label: 'Analitik', icon: BarChart3 },
     { id: 'products', label: `Ürünler (${data.products.length})`, icon: ShoppingBag },
     { id: 'pricing', label: 'Fiyat, İşçilik & Döviz', icon: Settings },
     { id: 'library', label: 'Tasarım Kütüphanesi', icon: Palette },
@@ -397,18 +740,45 @@ export function AdminDashboard({
             Miniba Atelier · Yönetim & Üretim Merkezi
           </p>
           <h1 className="font-editorial text-3xl sm:text-4xl text-[#263214]">Yönetim Paneli</h1>
+          <p className="text-xs text-[#5E684B] mt-1 flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 font-medium text-[#263214]">
+              <Mail className="w-3.5 h-3.5 text-[#587223]" />
+              Admin Inbox: <strong>{data.adminEmail || configuredAdminEmail}</strong>
+            </span>
+            <span>·</span>
+            <span className={hasGmailToken ? 'text-emerald-700 font-medium' : 'text-amber-700'}>
+              {hasGmailToken
+                ? `Gmail Connected (${gmailConnectedEmail || data.adminEmail})`
+                : data.integrations.smtpConfigured
+                  ? 'Automatic SMTP Connected'
+                  : 'Connect Gmail to send emails with 1 click'}
+            </span>
+          </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           {notice && (
-            <span className="text-xs px-3 py-1.5 bg-[#587223] text-[#FAFBF6]">{notice}</span>
+            <span className="text-xs px-3.5 py-1.5 rounded-full bg-[#587223] text-[#FAFBF6]">
+              {notice}
+            </span>
+          )}
+          {!hasGmailToken && (
+            <GoogleSignInButton
+              onClick={handleConnectGmailInsideAdmin}
+              disabled={googleAuthLoading}
+              label="Connect Gmail"
+              className="py-1.5 px-3.5 text-xs"
+            />
           )}
           <button
             type="button"
             onClick={async () => {
               await adminFetch('/api/admin/logout', { method: 'POST' });
+              await googleLogout().catch(() => {});
+              setHasGmailToken(false);
+              setGmailConnectedEmail(null);
               onAdminTokenChange(null);
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[#D4DCC1] text-xs font-medium hover:border-[#587223]"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#D4DCC1] text-xs font-medium hover:border-[#587223]"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Çıkış Yap</span>
@@ -507,97 +877,151 @@ export function AdminDashboard({
         </div>
       )}
 
-      {/* MODULE 2: ORDERS & PRINT PRODUCTION WORKFLOW */}
+      {/* MODULE 2: ORDERS & WOOCOMMERCE ORDER STATUS WORKFLOW */}
       {tab === 'orders' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-5 space-y-3">
-            <div className="flex gap-2">
+            {/* WooCommerce-style Order Status Filters */}
+            <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
                 onClick={() => setOrderFilter('all')}
-                className={`flex-1 py-2 text-xs font-medium border ${
+                className={`px-3 py-1.5 rounded-full text-[11px] font-medium border ${
                   orderFilter === 'all'
                     ? 'bg-[#587223] text-[#FAFBF6] border-[#587223]'
                     : 'bg-white text-[#4A5438] border-[#DDE3CE]'
                 }`}
               >
-                Tüm Siparişler ({data.orders.length})
+                All ({data.orders.length})
               </button>
-              <button
-                type="button"
-                onClick={() => setOrderFilter('pending_approval')}
-                className={`flex-1 py-2 text-xs font-medium border ${
-                  orderFilter === 'pending_approval'
-                    ? 'bg-[#587223] text-[#FAFBF6] border-[#587223]'
-                    : 'bg-white text-[#4A5438] border-[#DDE3CE]'
-                }`}
-              >
-                Onay Bekleyenler ({pendingApprovalOrders.length})
-              </button>
+              {ORDER_STATUS_LIST.map((st) => {
+                const count = data.orders.filter((o) => o.orderStatus === st).length;
+                if (count === 0 && orderFilter !== st) return null;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setOrderFilter(st)}
+                    className={`px-3 py-1.5 rounded-full text-[11px] font-medium border ${
+                      orderFilter === st
+                        ? 'bg-[#587223] text-[#FAFBF6] border-[#587223]'
+                        : 'bg-white text-[#4A5438] border-[#DDE3CE]'
+                    }`}
+                  >
+                    {localizeOrderStatus(st, 'en')} ({count})
+                  </button>
+                );
+              })}
+              {pendingApprovalOrders.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setOrderFilter('pending_approval')}
+                  className={`px-3 py-1.5 rounded-full text-[11px] font-medium border ${
+                    orderFilter === 'pending_approval'
+                      ? 'bg-[#587223] text-[#FAFBF6] border-[#587223]'
+                      : 'bg-amber-50 text-amber-800 border-amber-300'
+                  }`}
+                >
+                  Design Approval ({pendingApprovalOrders.length})
+                </button>
+              )}
             </div>
 
-            <div className="space-y-2 max-h-[650px] overflow-y-auto atelier-scroll">
+            <div className="space-y-2 max-h-[680px] overflow-y-auto atelier-scroll">
               {displayedOrders.length === 0 ? (
-                <div className="p-8 bg-white border border-[#DDE3CE] text-xs text-[#5E684B]">
+                <div className="p-8 rounded-[22px] bg-white border border-[#DDE3CE] text-xs text-[#5E684B]">
                   Bu filtrede sipariş bulunmuyor.
                 </div>
               ) : (
-                displayedOrders.map((ord) => (
-                  <button
-                    key={ord.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedOrderId(ord.id);
-                      setApprovalNoteDraft(ord.approvalNote || '');
-                    }}
-                    className={`w-full text-left p-4 border transition-colors ${
-                      selectedOrder?.id === ord.id
-                        ? 'border-[#587223] bg-[#F2F4EB]'
-                        : 'border-[#DDE3CE] bg-white hover:border-[#587223]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-mono text-xs font-semibold text-[#263214]">
-                        {ord.orderCode}
-                      </span>
-                      <span className="text-xs font-semibold tabular-nums">
-                        {money(ord.total)}
-                      </span>
-                    </div>
-                    <p className="text-xs text-[#4A5438]">
-                      {ord.customerName} · {ord.city} ·{' '}
-                      {ord.paymentMethod === 'wave'
-                        ? 'Wave'
-                        : ord.paymentMethod === 'cash_on_delivery'
-                          ? 'Kapıda Ödeme'
-                          : 'Havale/EFT'}
-                    </p>
-                    <p className="text-[11px] text-[#5E684B] mt-1">
-                      {PRODUCTION_STATUS_LABELS[ord.productionStatus]?.tr} · {ord.items.length} kalem
-                      {ord.requiresApproval && (
-                        <span className="ml-1.5 text-[#587223] font-medium">
-                          · {localizeApprovalStatus(ord.approvalStatus || 'pending_approval', 'tr')}
+                displayedOrders.map((ord) => {
+                  const statusMeta =
+                    ORDER_STATUS_META[ord.orderStatus] || ORDER_STATUS_META.pending;
+                  return (
+                    <button
+                      key={ord.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedOrderId(ord.id);
+                        setOrderStatusDraft(ord.orderStatus || 'pending');
+                        setApprovalNoteDraft(ord.approvalNote || '');
+                        setStatusNoteDraft('');
+                      }}
+                      className={`w-full text-left p-4 rounded-[20px] border transition-colors ${
+                        selectedOrder?.id === ord.id
+                          ? 'border-[#587223] bg-[#F2F4EB]'
+                          : 'border-[#DDE3CE] bg-white hover:border-[#587223]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <span className="font-mono text-xs font-semibold text-[#263214]">
+                          {ord.orderCode}
                         </span>
-                      )}
-                    </p>
-                  </button>
-                ))
+                        <span className="text-xs font-semibold tabular-nums">
+                          {money(ord.total)}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10px] font-semibold ${statusMeta.badgeClass}`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
+                          {localizeOrderStatus(ord.orderStatus, 'en')}
+                        </span>
+                        {ord.requiresApproval && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-medium">
+                            {localizeApprovalStatus(ord.approvalStatus || 'pending_approval', 'en')}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#4A5438]">
+                        {ord.customerName} · {ord.city} ·{' '}
+                        {ord.paymentMethod === 'wave'
+                          ? 'Wave'
+                          : ord.paymentMethod === 'cash_on_delivery'
+                            ? 'Cash on Delivery'
+                            : 'Bank Transfer'}
+                      </p>
+                      <p className="text-[11px] text-[#5E684B] mt-1">
+                        {PRODUCTION_STATUS_LABELS[ord.productionStatus]?.en} · {ord.items.length}{' '}
+                        item(s)
+                      </p>
+                    </button>
+                  );
+                })
               )}
             </div>
           </div>
 
           <div className="lg:col-span-7">
             {selectedOrder ? (
-              <div className="p-6 bg-white border border-[#DDE3CE] space-y-6">
+              <div className="p-6 rounded-[26px] bg-white border border-[#DDE3CE] space-y-6">
                 <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#EAEEE0]">
-                  <div>
-                    <h2 className="font-mono text-lg font-semibold text-[#263214]">
-                      {selectedOrder.orderCode}
-                    </h2>
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h2 className="font-mono text-lg font-semibold text-[#263214]">
+                        {selectedOrder.orderCode}
+                      </h2>
+                      <span
+                        data-testid="admin-selected-order-status"
+                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-semibold ${
+                          (ORDER_STATUS_META[selectedOrder.orderStatus] || ORDER_STATUS_META.pending)
+                            .badgeClass
+                        }`}
+                      >
+                        <span
+                          className={`w-2 h-2 rounded-full ${
+                            (ORDER_STATUS_META[selectedOrder.orderStatus] || ORDER_STATUS_META.pending)
+                              .dotClass
+                          }`}
+                        />
+                        {localizeOrderStatus(selectedOrder.orderStatus, 'en')}
+                      </span>
+                    </div>
                     <p className="text-xs text-[#4A5438]">
-                      {selectedOrder.customerName} · {selectedOrder.customerPhone} · {selectedOrder.customerEmail}
+                      {selectedOrder.customerName} · {selectedOrder.customerPhone} ·{' '}
+                      {selectedOrder.customerEmail}
                     </p>
-                    <p className="text-xs text-[#5E684B] mt-1">
+                    <p className="text-xs text-[#5E684B]">
                       {selectedOrder.address}, {selectedOrder.district} / {selectedOrder.city}
                     </p>
                   </div>
@@ -606,9 +1030,140 @@ export function AdminDashboard({
                   </span>
                 </div>
 
+                {/* WooCommerce-Style Order Status Manager (Visible in Customer Dashboard + Customer Email) */}
+                <div
+                  data-testid="admin-order-status-panel"
+                  className="p-5 rounded-[22px] bg-[#FAFBF6] border border-[#C9D29F] space-y-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-[#587223]">
+                        Order Status (Customer Dashboard & Email)
+                      </h3>
+                      <p className="text-[11px] text-[#5E684B]">
+                        Customers see this status immediately inside their dashboard and receive an email notification.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="admin-order-status-select"
+                        className="block text-[11px] font-medium text-[#4A5438] mb-1"
+                      >
+                        Order Status
+                      </label>
+                      <select
+                        id="admin-order-status-select"
+                        value={
+                          selectedOrderId === selectedOrder.id
+                            ? orderStatusDraft
+                            : selectedOrder.orderStatus || 'pending'
+                        }
+                        onChange={(e) => {
+                          if (selectedOrderId !== selectedOrder.id) {
+                            setSelectedOrderId(selectedOrder.id);
+                          }
+                          setOrderStatusDraft(e.target.value as OrderStatus);
+                        }}
+                        className="w-full px-3.5 py-2.5 rounded-2xl border border-[#C9D29F] text-xs font-medium bg-white text-[#263214] focus:outline-none focus:border-[#587223]"
+                      >
+                        {ORDER_STATUS_LIST.map((st) => (
+                          <option key={st} value={st}>
+                            {ORDER_STATUS_META[st].en} ({ORDER_STATUS_META[st].tr})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="admin-order-status-note"
+                        className="block text-[11px] font-medium text-[#4A5438] mb-1"
+                      >
+                        Customer Note (Optional — shown in Dashboard & Email)
+                      </label>
+                      <input
+                        id="admin-order-status-note"
+                        type="text"
+                        value={statusNoteDraft}
+                        onChange={(e) => setStatusNoteDraft(e.target.value)}
+                        placeholder="e.g., Your custom print is now in progress..."
+                        className="w-full px-3.5 py-2.5 rounded-2xl border border-[#D4DCC1] text-xs bg-white focus:outline-none focus:border-[#587223]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <label className="inline-flex items-center gap-2 text-xs text-[#263214] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={notifyCustomerEmail}
+                        onChange={(e) => setNotifyCustomerEmail(e.target.checked)}
+                        className="rounded accent-[#587223]"
+                      />
+                      <span>
+                        Send status update email to <strong>{selectedOrder.customerEmail}</strong>
+                      </span>
+                    </label>
+
+                    <button
+                      type="button"
+                      disabled={sendingGmail}
+                      onClick={() => {
+                        const targetStatus =
+                          selectedOrderId === selectedOrder.id
+                            ? orderStatusDraft
+                            : selectedOrder.orderStatus || 'pending';
+                        if (notifyCustomerEmail) {
+                          setConfirmDialog({
+                            kind: 'order_status',
+                            order: selectedOrder,
+                            nextStatus: targetStatus,
+                            note: statusNoteDraft,
+                            sendEmail: true,
+                          });
+                        } else {
+                          executeOrderStatusUpdate(selectedOrder, targetStatus, statusNoteDraft, false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#587223] text-[#FAFBF6] text-xs font-semibold hover:bg-[#435818] disabled:opacity-60 transition-colors"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Update Order Status</span>
+                    </button>
+                  </div>
+
+                  {/* Status History Timeline */}
+                  {selectedOrder.statusHistory && selectedOrder.statusHistory.length > 0 && (
+                    <div className="pt-3 border-t border-[#E3E8D4] space-y-1.5">
+                      <p className="text-[11px] font-semibold text-[#4A5438]">
+                        Order Status History
+                      </p>
+                      <div className="space-y-1.5 max-h-36 overflow-y-auto atelier-scroll">
+                        {selectedOrder.statusHistory.map((h) => (
+                          <div
+                            key={h.id}
+                            className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-white px-3 py-2 rounded-xl border border-[#EAEEE0]"
+                          >
+                            <span className="text-[#263214]">
+                              <strong>{localizeOrderStatus(h.status, 'en')}</strong>
+                              {h.note ? ` — ${h.note}` : ''}
+                            </span>
+                            <span className="text-[10px] text-[#76825F]">
+                              {h.changedBy} · {new Date(h.createdAt).toLocaleString()}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 {/* Atelier Approval Workflow Controls */}
                 {selectedOrder.requiresApproval && (
-                  <div className="p-4 bg-[#F2F4EB] border border-[#C9D29F] space-y-3">
+                  <div className="p-4 rounded-[20px] bg-[#F2F4EB] border border-[#C9D29F] space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-xs font-semibold text-[#263214]">
                         Özel Tasarım Atölye Onayı:{' '}
@@ -622,7 +1177,7 @@ export function AdminDashboard({
                       value={approvalNoteDraft}
                       onChange={(e) => setApprovalNoteDraft(e.target.value)}
                       placeholder="Müşteri için onay veya revizyon notu (opsiyonel)..."
-                      className="w-full px-3 py-2 bg-white border border-[#D4DCC1] text-xs"
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#D4DCC1] text-xs"
                     />
                     <div className="flex flex-wrap gap-2">
                       <button
@@ -633,12 +1188,13 @@ export function AdminDashboard({
                             body: JSON.stringify({
                               approvalStatus: 'approved' as ApprovalStatus,
                               approvalNote: approvalNoteDraft,
-                              productionStatus: 'design_preparing' as OrderProductionStatus,
+                              productionStatus: 'design_ready' as OrderProductionStatus,
+                              orderStatus: 'processing' as OrderStatus,
                             }),
                           });
                           showNotice('Özel tasarım onaylandı ve üretime alındı.');
                         }}
-                        className="px-3.5 py-2 bg-[#587223] text-[#FAFBF6] text-xs font-medium hover:bg-[#435818]"
+                        className="px-4 py-2 rounded-full bg-[#587223] text-[#FAFBF6] text-xs font-medium hover:bg-[#435818]"
                       >
                         Tasarımı Onayla & Üretime Al
                       </button>
@@ -650,11 +1206,12 @@ export function AdminDashboard({
                             body: JSON.stringify({
                               approvalStatus: 'changes_requested' as ApprovalStatus,
                               approvalNote: approvalNoteDraft,
+                              orderStatus: 'on_hold' as OrderStatus,
                             }),
                           });
                           showNotice('Revizyon talebi kaydedildi.');
                         }}
-                        className="px-3.5 py-2 border border-[#587223] text-[#263214] bg-white text-xs font-medium hover:bg-[#FAFBF6]"
+                        className="px-4 py-2 rounded-full border border-[#587223] text-[#263214] bg-white text-xs font-medium hover:bg-[#FAFBF6]"
                       >
                         Değişiklik / Revizyon İste
                       </button>
@@ -662,11 +1219,11 @@ export function AdminDashboard({
                   </div>
                 )}
 
-                {/* Production & Payment Controls */}
+                {/* Atelier Production, Payment & Tracking Controls */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label htmlFor="ord-prod-status" className="block text-[11px] text-[#5E684B] mb-1">
-                      Üretim Aşaması
+                      Atölye Üretim Aşaması
                     </label>
                     <select
                       id="ord-prod-status"
@@ -680,11 +1237,11 @@ export function AdminDashboard({
                         });
                         showNotice('Üretim durumu güncellendi.');
                       }}
-                      className="w-full px-3 py-2 border border-[#D4DCC1] text-xs bg-white"
+                      className="w-full px-3 py-2 rounded-xl border border-[#D4DCC1] text-xs bg-white"
                     >
                       {PRODUCTION_STATUS_ORDER.map((st) => (
                         <option key={st} value={st}>
-                          {PRODUCTION_STATUS_LABELS[st].step}. {PRODUCTION_STATUS_LABELS[st].tr}
+                          {PRODUCTION_STATUS_LABELS[st].step}. {PRODUCTION_STATUS_LABELS[st].en}
                         </option>
                       ))}
                     </select>
@@ -710,7 +1267,7 @@ export function AdminDashboard({
                         });
                         showNotice('Ödeme durumu güncellendi.');
                       }}
-                      className="w-full px-3 py-2 border border-[#D4DCC1] text-xs bg-white"
+                      className="w-full px-3 py-2 rounded-xl border border-[#D4DCC1] text-xs bg-white"
                     >
                       <option value="awaiting_wave_integration">Wave Ödeme Bekleniyor</option>
                       <option value="awaiting_transfer">Havale/EFT Bekleniyor</option>
@@ -735,7 +1292,7 @@ export function AdminDashboard({
                         });
                         showNotice('Kargo takip numarası kaydedildi.');
                       }}
-                      className="w-full px-3 py-2 border border-[#D4DCC1] text-xs font-mono"
+                      className="w-full px-3 py-2 rounded-xl border border-[#D4DCC1] text-xs font-mono"
                     />
                   </div>
                 </div>
@@ -1691,16 +2248,35 @@ export function AdminDashboard({
               />
             </div>
           </div>
-          <div>
-            <label className="block text-[#5C544C] mb-1">Havale / EFT IBAN</label>
-            <input
-              type="text"
-              value={contentDraft.bankTransferIban}
-              onChange={(e) =>
-                setContentDraft({ ...contentDraft, bankTransferIban: e.target.value })
-              }
-              className="w-full px-3 py-2 border border-[#D8CFC2] font-mono"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[#5C544C] mb-1">
+                Yönetici Bildirim E-postası (Yeni Siparişler & Uyarılar)
+              </label>
+              <input
+                type="email"
+                value={contentDraft.adminNotificationEmail || configuredAdminEmail}
+                onChange={(e) =>
+                  setContentDraft({
+                    ...contentDraft,
+                    adminNotificationEmail: e.target.value,
+                    contactEmail: e.target.value,
+                  })
+                }
+                className="w-full px-3 py-2 border border-[#D8CFC2] font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-[#5C544C] mb-1">Havale / EFT IBAN</label>
+              <input
+                type="text"
+                value={contentDraft.bankTransferIban}
+                onChange={(e) =>
+                  setContentDraft({ ...contentDraft, bankTransferIban: e.target.value })
+                }
+                className="w-full px-3 py-2 border border-[#D8CFC2] font-mono"
+              />
+            </div>
           </div>
           <div>
             <label className="block text-[#5C544C] mb-1">Hakkımızda Hikayesi</label>
@@ -1711,10 +2287,302 @@ export function AdminDashboard({
               className="w-full px-3 py-2 border border-[#D8CFC2]"
             />
           </div>
-          <button type="submit" className="px-6 py-3 bg-[#181614] text-white font-medium">
+          <button type="submit" className="px-6 py-3 rounded-full bg-[#263214] text-white font-medium">
             Site İçeriğini Kaydet
           </button>
         </form>
+      )}
+
+      {/* MODULE 8: EMAIL NOTIFICATIONS & GMAIL CENTER */}
+      {tab === 'notifications' && (
+        <div data-testid="admin-notifications-panel" className="space-y-6">
+          <div className="p-6 rounded-[26px] bg-white border border-[#DDE3CE] flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <p className="text-xs uppercase tracking-[0.14em] text-[#587223] font-semibold">
+                Connected Admin Email & Store Notifications
+              </p>
+              <h2 className="font-editorial text-2xl text-[#263214]">
+                {data.adminEmail || configuredAdminEmail}
+              </h2>
+              <p className="text-xs text-[#5E684B] max-w-2xl">
+                All store notifications (new orders, contact messages, and customer reviews) are
+                routed to <strong>{data.adminEmail || configuredAdminEmail}</strong>, while customers
+                receive order confirmation and status update emails automatically.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {hasGmailToken ? (
+                <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Gmail Connected ({gmailConnectedEmail || data.adminEmail})</span>
+                </span>
+              ) : (
+                <GoogleSignInButton
+                  onClick={handleConnectGmailInsideAdmin}
+                  disabled={googleAuthLoading}
+                  label={`Connect Gmail (${data.adminEmail || configuredAdminEmail})`}
+                />
+              )}
+
+              <button
+                type="button"
+                disabled={sendingGmail}
+                onClick={() =>
+                  setConfirmDialog({
+                    kind: 'send_test_email',
+                    adminEmail: data.adminEmail || configuredAdminEmail,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#263214] text-[#FAFBF6] text-xs font-medium hover:bg-[#3A4A1F]"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Send Test Email to Admin</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="p-6 rounded-[26px] bg-white border border-[#DDE3CE] space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    { id: 'all', label: `All Emails (${(data.emailNotifications || []).length})` },
+                    { id: 'queued_for_gmail', label: `Ready to Send (${queuedEmailCount})` },
+                    {
+                      id: 'sent',
+                      label: `Sent (${(data.emailNotifications || []).filter((n) => n.status === 'sent').length})`,
+                    },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setNotifFilter(f.id)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-medium border ${
+                      notifFilter === f.id
+                        ? 'bg-[#587223] text-[#FAFBF6] border-[#587223]'
+                        : 'bg-white text-[#4A5438] border-[#DDE3CE]'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              {queuedEmailCount > 0 && (
+                <button
+                  type="button"
+                  disabled={sendingGmail}
+                  onClick={() => {
+                    const queued = (data.emailNotifications || []).filter(
+                      (n) => n.status !== 'sent'
+                    );
+                    setConfirmDialog({
+                      kind: 'dispatch_notifications',
+                      notifications: queued,
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#587223] text-[#FAFBF6] text-xs font-semibold hover:bg-[#435818]"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Send All Queued via Gmail ({queuedEmailCount})</span>
+                </button>
+              )}
+            </div>
+
+            {displayedNotifications.length === 0 ? (
+              <p className="text-xs text-[#5E684B] py-6">
+                No email notifications match this filter yet.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {displayedNotifications.map((notif) => (
+                  <div
+                    key={notif.id}
+                    className="p-4 rounded-[20px] bg-[#FAFBF6] border border-[#DDE3CE] flex flex-wrap items-start justify-between gap-4 text-xs"
+                  >
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide border ${
+                            notif.recipientRole === 'admin'
+                              ? 'bg-[#EEF3E2] text-[#263214] border-[#C9D29F]'
+                              : 'bg-sky-50 text-sky-800 border-sky-200'
+                          }`}
+                        >
+                          {notif.recipientRole === 'admin' ? 'Admin Alert' : 'Customer Email'}
+                        </span>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold border ${
+                            notif.status === 'sent'
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : notif.status === 'failed'
+                                ? 'bg-red-50 text-red-800 border-red-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                          }`}
+                        >
+                          {notif.status === 'sent'
+                            ? `Sent (${notif.deliveryChannel === 'gmail_api' ? 'Gmail' : 'SMTP'})`
+                            : notif.status === 'failed'
+                              ? 'Delivery Failed'
+                              : 'Queued for Gmail'}
+                        </span>
+                        {notif.orderCode && (
+                          <span className="font-mono text-[11px] font-semibold text-[#587223]">
+                            {notif.orderCode}
+                          </span>
+                        )}
+                      </div>
+                      <p className="font-semibold text-[#263214]">{notif.subject}</p>
+                      <p className="text-[11px] text-[#4A5438]">
+                        To: <strong>{notif.recipientEmail}</strong> ·{' '}
+                        {new Date(notif.sentAt || notif.createdAt).toLocaleString()}
+                      </p>
+                      {notif.errorMessage && (
+                        <p className="text-[11px] text-red-700">{notif.errorMessage}</p>
+                      )}
+                    </div>
+
+                    {notif.status !== 'sent' && (
+                      <button
+                        type="button"
+                        disabled={sendingGmail}
+                        onClick={() =>
+                          setConfirmDialog({
+                            kind: 'dispatch_notifications',
+                            notifications: [notif],
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#587223] text-[#FAFBF6] text-[11px] font-semibold hover:bg-[#435818] shrink-0"
+                      >
+                        <Send className="w-3 h-3" />
+                        <span>Send via Gmail</span>
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* EXPLICIT CONFIRMATION MODAL BEFORE SENDING GMAIL EMAILS */}
+      {confirmDialog && (
+        <div
+          className="fixed inset-0 z-50 bg-[#222B14]/50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm Email Action"
+        >
+          <div
+            data-testid="email-confirm-dialog"
+            className="w-full max-w-lg rounded-[28px] bg-white border border-[#DDE3CE] shadow-2xl p-6 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#587223] font-semibold">
+                  Confirm Email Delivery
+                </p>
+                <h3 className="font-editorial text-2xl text-[#263214] mt-0.5">
+                  {confirmDialog.kind === 'order_status'
+                    ? `Update Order ${confirmDialog.order.orderCode} & Email Customer?`
+                    : confirmDialog.kind === 'send_test_email'
+                      ? 'Send Test Notification Email?'
+                      : `Send ${confirmDialog.notifications.length} Email(s) via Gmail?`}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                aria-label="Close dialog"
+                className="w-8 h-8 rounded-full bg-[#F4F6EE] flex items-center justify-center text-[#5E684B]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {confirmDialog.kind === 'order_status' && (
+              <div className="p-4 rounded-[18px] bg-[#FAFBF6] border border-[#DDE3CE] text-xs space-y-2 text-[#263214]">
+                <p>
+                  <strong>Status Change:</strong>{' '}
+                  {localizeOrderStatus(confirmDialog.order.orderStatus, 'en')} →{' '}
+                  <span className="text-[#587223] font-semibold">
+                    {localizeOrderStatus(confirmDialog.nextStatus, 'en')}
+                  </span>
+                </p>
+                <p>
+                  <strong>Recipient:</strong> {confirmDialog.order.customerEmail}
+                </p>
+                <p>
+                  <strong>Subject:</strong> Miniba Atelier — Order {confirmDialog.order.orderCode}{' '}
+                  Status: {localizeOrderStatus(confirmDialog.nextStatus, 'en')}
+                </p>
+                {confirmDialog.note && (
+                  <p>
+                    <strong>Customer Note:</strong> {confirmDialog.note}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {confirmDialog.kind === 'dispatch_notifications' && (
+              <div className="p-4 rounded-[18px] bg-[#FAFBF6] border border-[#DDE3CE] text-xs space-y-2 max-h-56 overflow-y-auto atelier-scroll">
+                <p className="text-[#4A5438]">
+                  This will send the following {confirmDialog.notifications.length} email(s) from{' '}
+                  <strong>{gmailConnectedEmail || data.adminEmail}</strong>:
+                </p>
+                {confirmDialog.notifications.map((n) => (
+                  <div key={n.id} className="p-2.5 rounded-xl bg-white border border-[#EAEEE0]">
+                    <p className="font-semibold text-[#263214]">{n.subject}</p>
+                    <p className="text-[11px] text-[#5E684B]">To: {n.recipientEmail}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {confirmDialog.kind === 'send_test_email' && (
+              <div className="p-4 rounded-[18px] bg-[#FAFBF6] border border-[#DDE3CE] text-xs space-y-1 text-[#263214]">
+                <p>
+                  <strong>Recipient:</strong> {confirmDialog.adminEmail}
+                </p>
+                <p>
+                  <strong>Subject:</strong> [Miniba Atelier] Admin Notification Test
+                </p>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                className="px-4 py-2 rounded-full border border-[#D4DCC1] text-xs font-medium text-[#4A5438] hover:border-[#587223]"
+              >
+                Cancel
+              </button>
+              {confirmDialog.kind === 'order_status' && (
+                <button
+                  type="button"
+                  onClick={() => executeConfirmedDialogAction(false)}
+                  className="px-4 py-2 rounded-full border border-[#587223] text-xs font-medium text-[#263214] hover:bg-[#F2F4EB]"
+                >
+                  Update Status Only
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="email-confirm-submit"
+                onClick={() => executeConfirmedDialogAction(true)}
+                className="px-5 py-2 rounded-full bg-[#587223] text-[#FAFBF6] text-xs font-semibold hover:bg-[#435818]"
+              >
+                {confirmDialog.kind === 'order_status'
+                  ? 'Confirm & Update + Send Email'
+                  : 'Confirm & Send Email'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

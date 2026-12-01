@@ -1,4 +1,4 @@
-import type { GarmentType, TShirtColor, TShirtSide } from '../types';
+import type { GarmentType, TShirtColor, TShirtSide } from '../types.ts';
 
 export const ASSETS = {
   brandLogoEmblem: '/src/assets/images/miniba_atelier_logo_emblem_1796045321292.jpg',

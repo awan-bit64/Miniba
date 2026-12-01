@@ -24,6 +24,7 @@ export type AppRoute =
   | 'track'
   | 'wishlist'
   | 'legal'
+  | 'account'
   | 'admin';
 
 interface NavbarProps {

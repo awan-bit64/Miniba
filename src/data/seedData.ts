@@ -1,5 +1,5 @@
-import { ASSETS } from '../constants/assets';
-export { SEED_LIBRARY_PICTURES } from './libraryPictures';
+import { ASSETS } from '../constants/assets.ts';
+export { SEED_LIBRARY_PICTURES } from './libraryPictures.ts';
 import type {
   ArtworkItem,
   DesignTemplate,
@@ -12,7 +12,7 @@ import type {
   Product,
   SiteContent,
   TShirtColor,
-} from '../types';
+} from '../types.ts';
 
 export const SEED_PRICING: PricingConfig = {
   whiteBasePrice: 490,
@@ -919,7 +919,8 @@ export const SEED_SITE_CONTENT: SiteContent = {
   showAnnouncement: true,
   whatsappPhone: '905338118242',
   displayPhone: '0533 811 82 42',
-  contactEmail: 'iletisim@minibaatelier.com',
+  contactEmail: 'mohsin13awan@gmail.com',
+  adminNotificationEmail: 'mohsin13awan@gmail.com',
   instagramHandle: '@minibaatelier',
   atelierAddress: '[ATÖLYE ADRESİ — YÖNETİM PANELİNDEN GÜNCELLEYİNİZ], Türkiye',
   workingHours: 'Pazartesi – Cumartesi: 09:30 – 18:30',

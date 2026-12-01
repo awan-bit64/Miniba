@@ -42,6 +42,7 @@ import {
   OrderTrackPage,
   SearchModal,
 } from './components/SecondaryPages';
+import { CustomerDashboardPage } from './components/CustomerDashboardPage';
 import { AdminDashboard } from './components/AdminDashboard';
 
 const CART_STORAGE_KEY = 'miniba_cart_v1';
@@ -80,6 +81,7 @@ function parseRouteFromPath(pathname: string): { route: AppRoute; param?: string
   if (clean === '/odeme') return { route: 'checkout' };
   if (clean === '/siparis-takip') return { route: 'track' };
   if (clean === '/favoriler') return { route: 'wishlist' };
+  if (clean === '/hesabim') return { route: 'account' };
   if (clean === '/admin') return { route: 'admin' };
   if (clean.startsWith('/urun/')) return { route: 'product', param: clean.slice(6) };
   if (clean.startsWith('/yasal/')) return { route: 'legal', param: clean.slice(7) };
@@ -112,6 +114,8 @@ function buildPathForRoute(route: AppRoute, param?: string): string {
       return '/favoriler';
     case 'legal':
       return `/yasal/${param || 'kvkk'}`;
+    case 'account':
+      return '/hesabim';
     case 'admin':
       return '/admin';
   }
@@ -168,10 +172,37 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
 
-  // Auth tokens strictly in React memory
-  const [customerUser, setCustomerUser] = useState<CustomerUser | null>(null);
-  const [customerToken, setCustomerToken] = useState<string | null>(null);
+  // First-party customer tab session (kept in sessionStorage so refreshing /hesabim preserves dashboard view; Google OAuth stays strictly in-memory)
+  const [customerUser, setCustomerUser] = useState<CustomerUser | null>(() => {
+    try {
+      const raw = sessionStorage.getItem('miniba_customer_user_v1');
+      return raw ? (JSON.parse(raw) as CustomerUser) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [customerToken, setCustomerToken] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem('miniba_customer_token_v1');
+    } catch {
+      return null;
+    }
+  });
   const [adminToken, setAdminToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      if (customerUser && customerToken) {
+        sessionStorage.setItem('miniba_customer_user_v1', JSON.stringify(customerUser));
+        sessionStorage.setItem('miniba_customer_token_v1', customerToken);
+      } else {
+        sessionStorage.removeItem('miniba_customer_user_v1');
+        sessionStorage.removeItem('miniba_customer_token_v1');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [customerUser, customerToken]);
 
   // Active designer preload
   const [designerInitialDesign, setDesignerInitialDesign] = useState<CustomTShirtDesign | null>(null);
@@ -512,6 +543,7 @@ export default function App() {
             customerToken={customerToken}
             onBack={() => navigate('home')}
             onOpenLegal={(slug) => navigate('legal', slug)}
+            onOpenDashboard={() => navigate('account')}
             onOrderCompleted={() => {
               setCart([]);
               setAppliedDiscountCode('');
@@ -538,6 +570,32 @@ export default function App() {
             activeSlug={routeParam || 'kvkk'}
             lang={lang}
             onSelectSlug={(slug) => navigate('legal', slug)}
+          />
+        )}
+
+        {route === 'account' && (
+          <CustomerDashboardPage
+            user={customerUser}
+            token={customerToken}
+            lang={lang}
+            currency={currency}
+            pricing={storeData.pricing}
+            onAuthenticated={(user, token) => {
+              setCustomerUser(user);
+              setCustomerToken(token);
+            }}
+            onLogout={async () => {
+              if (customerToken) {
+                await fetch('/api/auth/logout', {
+                  method: 'POST',
+                  headers: { Authorization: `Bearer ${customerToken}` },
+                }).catch(() => {});
+              }
+              setCustomerUser(null);
+              setCustomerToken(null);
+            }}
+            onOpenTrack={() => navigate('track')}
+            onStartDesigning={() => navigate('designer')}
           />
         )}
 
@@ -635,6 +693,7 @@ export default function App() {
           setCustomerToken(null);
         }}
         onOpenTrack={() => navigate('track')}
+        onOpenDashboard={() => navigate('account')}
         onOpenAdmin={() => navigate('admin')}
       />
     </div>

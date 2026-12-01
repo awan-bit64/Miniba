@@ -26,7 +26,7 @@
       "sizes": [
         "Standart Bebek Yatağı"
       ],
-      "stock": 18,
+      "stock": 17,
       "featured": true,
       "createdAt": "2026-01-10T09:00:00Z"
     },
@@ -1548,7 +1548,8 @@
     "showAnnouncement": true,
     "whatsappPhone": "905338118242",
     "displayPhone": "0533 811 82 42",
-    "contactEmail": "iletisim@minibaatelier.com",
+    "contactEmail": "mohsin13awan@gmail.com",
+    "adminNotificationEmail": "mohsin13awan@gmail.com",
     "instagramHandle": "@minibaatelier",
     "atelierAddress": "[ATÖLYE ADRESİ — YÖNETİM PANELİNDEN GÜNCELLEYİNİZ], Türkiye",
     "workingHours": "Pazartesi – Cumartesi: 09:30 – 18:30",
@@ -1557,6 +1558,64 @@
     "bankAccountHolder": "Miniba Atelier [RESMİ ÜNVAN]"
   },
   "orders": [
+    {
+      "id": "b835b497-8f62-45eb-a2f8-5a00a147d0d9",
+      "orderCode": "MNB-26192970",
+      "customerId": "4b496d7e-8397-46ff-afc3-87846bc197aa",
+      "customerName": "Aylin Demir",
+      "customerEmail": "aylin.1796153433522@example.com",
+      "customerPhone": "0532 555 0101",
+      "city": "İstanbul",
+      "district": "Aylin Demir",
+      "address": "Moda Cad. No: 14 Daire: 3",
+      "postalCode": "Aylin Demir",
+      "orderNote": "Aylin Demir",
+      "cargoProvider": "yurtici",
+      "paymentMethod": "cash_on_delivery",
+      "paymentStatus": "cash_on_delivery",
+      "orderStatus": "completed",
+      "statusHistory": [
+        {
+          "id": "hist-dc4d5da1",
+          "status": "completed",
+          "previousStatus": "processing",
+          "note": "Shipped from Miniba Atelier!",
+          "changedBy": "mohsin13awan@gmail.com",
+          "createdAt": "2026-12-01T19:30:42.905Z",
+          "emailNotificationId": "mail-5181649c-c"
+        },
+        {
+          "id": "hist-af6e5bba",
+          "status": "processing",
+          "note": "Order placed by customer.",
+          "changedBy": "System",
+          "createdAt": "2026-12-01T19:30:39.412Z"
+        }
+      ],
+      "productionStatus": "new_order",
+      "requiresApproval": false,
+      "approvalStatus": "not_required",
+      "currency": "TRY",
+      "items": [
+        {
+          "id": "std-prod-masal-muslin-set-Standart Bebek Yatağı-default-std-std",
+          "kind": "standard",
+          "productId": "prod-masal-muslin-set",
+          "name": "Miniba Masal Müslin Battaniye Sade Çarşaf Seti",
+          "unitPrice": 1190,
+          "quantity": 1,
+          "size": "Standart Bebek Yatağı",
+          "image": "/src/assets/images/baby_masal_muslin_set_1795422210883.jpg"
+        }
+      ],
+      "subtotal": 1190,
+      "discountAmount": 0,
+      "shippingCost": 79,
+      "vatIncludedAmount": 108.18,
+      "total": 1269,
+      "createdAt": "2026-12-01T19:30:39.412Z",
+      "updatedAt": "2026-12-01T19:30:42.905Z"
+    },
     {
       "id": "154bbf4d-4298-4190-a15d-31b3f0c33e54",
       "orderCode": "MNB-26741848",
@@ -1638,7 +1697,16 @@
       "vatIncludedAmount": 58.18,
       "total": 719,
       "createdAt": "2026-11-30T15:44:05.537Z",
-      "updatedAt": "2026-11-30T15:44:05.537Z"
+      "updatedAt": "2026-11-30T15:44:05.537Z",
+      "orderStatus": "processing",
+      "statusHistory": [
+        {
+          "id": "hist-154bbf4d-4298-4190-a15d-31b3f0c33e54",
+          "status": "processing",
+          "changedBy": "System",
+          "createdAt": "2026-11-30T15:44:05.537Z"
+        }
+      ]
     },
     {
       "id": "885c5b3e-d00d-4775-ab8e-f02dc2e5266d",
@@ -1746,9 +1814,115 @@
       "vatIncludedAmount": 134.09,
       "total": 1554,
       "createdAt": "2026-11-30T13:10:54.443Z",
-      "updatedAt": "2026-11-30T13:10:54.443Z"
+      "updatedAt": "2026-11-30T13:10:54.443Z",
+      "orderStatus": "on_hold",
+      "statusHistory": [
+        {
+          "id": "hist-885c5b3e-d00d-4775-ab8e-f02dc2e5266d",
+          "status": "on_hold",
+          "changedBy": "System",
+          "createdAt": "2026-11-30T13:10:54.443Z"
+        }
+      ]
     }
   ],
   "reviews": [],
-  "customers": []
+  "customers": [
+    {
+      "id": "eb959da4-6bf9-4f6f-af95-0f9fce251719",
+      "name": "Aylin Demir",
+      "email": "customer.1796149121825@example.com",
+      "phone": "",
+      "passwordHash": "9e304732564a51c671944bc14aea17b6:8c2e0cf91fa744e0512e55381d5220e31043fc3fbd6bd63056f9488f3f9fc3f79894649511912621f775b4b289612e4fd88eb72e83ced166e6461e84d2dc4873",
+      "createdAt": "2026-12-01T18:18:42.078Z"
+    },
+    {
+      "id": "2d512234-e7a3-47d6-acdf-63570bad52c5",
+      "name": "Aylin Demir",
+      "email": "aylin.1796150001015@example.com",
+      "phone": "",
+      "passwordHash": "20149589abae1989ba430a7e41be624e:218e238676ffb88521b0b80fe27a06000524fc1718456d617703d5114838abc31f31242fb77a250f20f41de10f201de60861646e42561ea01e375402700bcc73",
+      "createdAt": "2026-12-01T18:33:21.426Z"
+    },
+    {
+      "id": "a7ae60cf-1edf-4abb-9d8f-71b564833b51",
+      "name": "Aylin Demir",
+      "email": "aylin.1796151850654@example.com",
+      "phone": "",
+      "passwordHash": "01083185abb597a91ba8069b61d15482:19ce85e50856af0574fac0a47f6f24601a06af0d0052b3f0886e6aeb8e2dcca5d8273f1f79c725647c9ca3fd64c689070ae76ecd3fc4f1e3f4c2f0c6cfe63fa4",
+      "createdAt": "2026-12-01T19:04:11.108Z"
+    },
+    {
+      "id": "f49cae30-c3a1-4add-9ea4-c3867690344b",
+      "name": "Aylin Demir",
+      "email": "aylin.1796152502647@example.com",
+      "phone": "",
+      "passwordHash": "e249e1ca22c40f6b2507da0c1648d77c:5739cf0b0124d4d4c57118743f08e8ab64f031ef95df81af3108c03a120806738cdf799034b7728212a89c67748fda342bc59f2d9a7de50e324b82e7cd21bd33",
+      "createdAt": "2026-12-01T19:15:03.106Z"
+    },
+    {
+      "id": "4b496d7e-8397-46ff-afc3-87846bc197aa",
+      "name": "Aylin Demir",
+      "email": "aylin.1796153433522@example.com",
+      "phone": "",
+      "passwordHash": "a86b015e14e473ff5114fd1262683e1f:0b920e735c2a9ae57502163331e9bc46ad83523fb13e18877ac62c20301ac51eeecd78e797571a3f601b3186a0467b52fef93b321437f8d013916f6a101446fb",
+      "createdAt": "2026-12-01T19:30:33.912Z"
+    }
+  ],
+  "emailNotifications": [
+    {
+      "id": "mail-5181649c-c",
+      "type": "order_status_updated_customer",
+      "recipientEmail": "aylin.1796153433522@example.com",
+      "recipientRole": "customer",
+      "orderId": "b835b497-8f62-45eb-a2f8-5a00a147d0d9",
+      "orderCode": "MNB-26192970",
+      "subject": "Miniba Atelier — Order MNB-26192970 Status: Completed",
+      "textBody": "Hello Aylin Demir,\nThe status of your Miniba Atelier order (MNB-26192970) has been updated.\nPrevious Status: Processing\nNew Status: Completed (Tamamlandı)\nYour order is complete and fulfilled.\n\nNote from Atelier: Shipped from Miniba Atelier!\nOrder Total: 1269.00 TRY\nYou can check all details inside your Customer Dashboard.",
+      "htmlBody": "<!doctype html>\n<html>\n  <body style=\"margin:0;padding:24px;background:#FAFBF6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#263214;\">\n    <div style=\"max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #DDE3CE;border-radius:18px;overflow:hidden;\">\n      <div style=\"background:#587223;color:#FAFBF6;padding:20px 24px;\">\n        <p style=\"margin:0;font-size:11px;letter-spacing:2px;text-transform:uppercase;opacity:0.85;\">Miniba Atelier</p>\n        <h1 style=\"margin:6px 0 0;font-size:20px;font-weight:600;\">Order MNB-26192970 is now Completed</h1>\n      </div>\n      <div style=\"padding:24px;font-size:14px;line-height:1.6;\">\n        \n      <p>Hello <strong>Aylin Demir</strong>,</p>\n      <p>Your order status has been updated by the Miniba Atelier team:</p>\n      <p style=\"margin:14px 0;\">\n        <span style=\"color:#5E684B;text-decoration:line-through;\">Processing</span>\n        &nbsp;→&nbsp;\n        <span style=\"display:inline-block;padding:5px 12px;border-radius:999px;background:#587223;color:#FAFBF6;font-weight:600;\">\n          Completed\n        </span>\n      </p>\n      <p style=\"color:#4A5438;\">Your order is complete and fulfilled.</p>\n      <div style=\"padding:12px 14px;background:#F2F4EB;border:1px solid #C9D29F;border-radius:12px;margin:14px 0;\">\n              <strong>Atelier Note:</strong> Shipped from Miniba Atelier!\n            </div>\n      \n      <p style=\"font-size:13px;color:#5E684B;margin-top:16px;\">Log in to your customer dashboard to view your complete order timeline.</p>\n    \n      </div>\n      <div style=\"padding:16px 24px;background:#F4F6EE;border-top:1px solid #DDE3CE;font-size:12px;color:#5E684B;\">\n        Miniba Atelier · Questions? Reply to mohsin13awan@gmail.com\n      </div>\n    </div>\n  </body>\n</html>",
+      "status": "queued_for_gmail",
+      "deliveryChannel": "pending",
+      "createdAt": "2026-12-01T19:30:42.905Z"
+    },
+    {
+      "id": "mail-20b92219-1",
+      "type": "order_placed_admin",
+      "recipientEmail": "mohsin13awan@gmail.com",
+      "recipientRole": "admin",
+      "orderId": "b835b497-8f62-45eb-a2f8-5a00a147d0d9",
+      "orderCode": "MNB-26192970",
+      "subject": "[New Order] MNB-26192970 — Aylin Demir (1269.00 TRY)",
+      "textBody": "New order received on Miniba Atelier!\n\nOrder Code: MNB-26192970\nStatus: Processing\nCustomer: Aylin Demir\nEmail: aylin.1796153433522@example.com\nPhone: 0532 555 0101\nShipping: Moda Cad. No: 14 Daire: 3, Aylin Demir / İstanbul\nPayment Method: cash_on_delivery\nRequires Atelier Approval: No\n\nItems:\n- Miniba Masal Müslin Battaniye Sade Çarşaf Seti (Standart Bebek Yatağı) x 1: 1190.00 TRY\n\nTotal: 1269.00 TRY",
+      "htmlBody": "<!doctype html>\n<html>\n  <body style=\"margin:0;padding:24px;background:#FAFBF6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#263214;\">\n    <div style=\"max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #DDE3CE;border-radius:18px;overflow:hidden;\">\n      <div style=\"background:#587223;color:#FAFBF6;padding:20px 24px;\">\n        <p style=\"margin:0;font-size:11px;letter-spacing:2px;text-transform:uppercase;opacity:0.85;\">Miniba Atelier</p>\n        <h1 style=\"margin:6px 0 0;font-size:20px;font-weight:600;\">New Order Received: MNB-26192970</h1>\n      </div>\n      <div style=\"padding:24px;font-size:14px;line-height:1.6;\">\n        \n      <p><strong>Customer:</strong> Aylin Demir (aylin.1796153433522@example.com · 0532 555 0101)</p>\n      <p><strong>Address:</strong> Moda Cad. No: 14 Daire: 3, Aylin Demir / İstanbul</p>\n      <p><strong>Order Status:</strong> Processing · <strong>Payment:</strong> cash_on_delivery</p>\n      <p><strong>Customer Note:</strong> Aylin Demir</p>\n      <table style=\"width:100%;border-collapse:collapse;margin:16px 0;font-size:13px;\">\n        <thead>\n          <tr style=\"background:#F4F6EE;text-align:left;\">\n            <th style=\"padding:8px 10px;\">Item</th>\n            <th style=\"padding:8px 10px;text-align:center;\">Qty</th>\n            <th style=\"padding:8px 10px;text-align:right;\">Total</th>\n          </tr>\n        </thead>\n        <tbody><tr>\n          <td style=\"padding:8px 10px;border-bottom:1px solid #e6ead9;\">Miniba Masal Müslin Battaniye Sade Çarşaf Seti (Standart Bebek Yatağı)</td>\n          <td style=\"padding:8px 10px;border-bottom:1px solid #e6ead9;text-align:center;\">1</td>\n          <td style=\"padding:8px 10px;border-bottom:1px solid #e6ead9;text-align:right;\">1190.00 TRY</td>\n        </tr></tbody>\n      </table>\n      <p style=\"font-size:16px;font-weight:700;text-align:right;\">Total: 1269.00 TRY</p>\n    \n      </div>\n      <div style=\"padding:16px 24px;background:#F4F6EE;border-top:1px solid #DDE3CE;font-size:12px;color:#5E684B;\">\n        Miniba Atelier · Questions? Reply to mohsin13awan@gmail.com\n      </div>\n    </div>\n  </body>\n</html>",
+      "status": "queued_for_gmail",
+      "deliveryChannel": "pending",
+      "createdAt": "2026-12-01T19:30:39.416Z"
+    },
+    {
+      "id": "mail-0731d339-6",
+      "type": "order_placed_customer",
+      "recipientEmail": "aylin.1796153433522@example.com",
+      "recipientRole": "customer",
+      "orderId": "b835b497-8f62-45eb-a2f8-5a00a147d0d9",
+      "orderCode": "MNB-26192970",
+      "subject": "Miniba Atelier — Order Confirmed (MNB-26192970)",
+      "textBody": "Hello Aylin Demir,\n\nThank you for your order with Miniba Atelier!\nOrder Code: MNB-26192970\nOrder Status: Processing (İşleniyor / Hazırlanıyor)\nPayment Method: Cash on Delivery\n\nOrder Summary:\n- Miniba Masal Müslin Battaniye Sade Çarşaf Seti (Standart Bebek Yatağı) x 1: 1190.00 TRY\n\nTotal: 1269.00 TRY\n\nYou can view live order status updates anytime in your Miniba Customer Dashboard or Order Tracking page.",
+      "htmlBody": "<!doctype html>\n<html>\n  <body style=\"margin:0;padding:24px;background:#FAFBF6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#263214;\">\n    <div style=\"max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #DDE3CE;border-radius:18px;overflow:hidden;\">\n      <div style=\"background:#587223;color:#FAFBF6;padding:20px 24px;\">\n        <p style=\"margin:0;font-size:11px;letter-spacing:2px;text-transform:uppercase;opacity:0.85;\">Miniba Atelier</p>\n        <h1 style=\"margin:6px 0 0;font-size:20px;font-weight:600;\">Thank you for your order, Aylin Demir</h1>\n      </div>\n      <div style=\"padding:24px;font-size:14px;line-height:1.6;\">\n        \n      <p>We have received your order <strong>MNB-26192970</strong>.</p>\n      <p>\n        <strong>Current Order Status:</strong>\n        <span style=\"display:inline-block;padding:4px 10px;border-radius:999px;background:#F2F4EB;border:1px solid #C9D29F;color:#263214;font-weight:600;\">\n          Processing\n        </span>\n      </p>\n      <p><strong>Payment Method:</strong> Cash on Delivery</p>\n      \n      <table style=\"width:100%;border-collapse:collapse;margin:16px 0;font-size:13px;\">\n        <thead>\n          <tr style=\"background:#F4F6EE;text-align:left;\">\n            <th style=\"padding:8px 10px;\">Item</th>\n            <th style=\"padding:8px 10px;text-align:center;\">Qty</th>\n            <th style=\"padding:8px 10px;text-align:right;\">Total</th>\n          </tr>\n        </thead>\n        <tbody><tr>\n          <td style=\"padding:8px 10px;border-bottom:1px solid #e6ead9;\">Miniba Masal Müslin Battaniye Sade Çarşaf Seti (Standart Bebek Yatağı)</td>\n          <td style=\"padding:8px 10px;border-bottom:1px solid #e6ead9;text-align:center;\">1</td>\n          <td style=\"padding:8px 10px;border-bottom:1px solid #e6ead9;text-align:right;\">1190.00 TRY</td>\n        </tr></tbody>\n      </table>\n      <p style=\"font-size:16px;font-weight:700;text-align:right;\">Total: 1269.00 TRY</p>\n      <p style=\"font-size:13px;color:#5E684B;\">Sign in to your customer dashboard anytime to follow live order status updates.</p>\n    \n      </div>\n      <div style=\"padding:16px 24px;background:#F4F6EE;border-top:1px solid #DDE3CE;font-size:12px;color:#5E684B;\">\n        Miniba Atelier · Questions? Reply to mohsin13awan@gmail.com\n      </div>\n    </div>\n  </body>\n</html>",
+      "status": "queued_for_gmail",
+      "deliveryChannel": "pending",
+      "createdAt": "2026-12-01T19:30:39.414Z"
+    },
+    {
+      "id": "mail-f4d318c3-f",
+      "type": "contact_message_admin",
+      "recipientEmail": "mohsin13awan@gmail.com",
+      "recipientRole": "admin",
+      "subject": "[Website Contact] New message from Selin Kaya",
+      "textBody": "New website contact form message:\n\nFrom: Selin Kaya\nEmail: selin@example.com\n\nMessage:\nHello! Can we order 15 custom hoodies for our studio team?",
+      "htmlBody": "<!doctype html>\n<html>\n  <body style=\"margin:0;padding:24px;background:#FAFBF6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#263214;\">\n    <div style=\"max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #DDE3CE;border-radius:18px;overflow:hidden;\">\n      <div style=\"background:#587223;color:#FAFBF6;padding:20px 24px;\">\n        <p style=\"margin:0;font-size:11px;letter-spacing:2px;text-transform:uppercase;opacity:0.85;\">Miniba Atelier</p>\n        <h1 style=\"margin:6px 0 0;font-size:20px;font-weight:600;\">New Website Message from Selin Kaya</h1>\n      </div>\n      <div style=\"padding:24px;font-size:14px;line-height:1.6;\">\n        \n      <p><strong>Sender:</strong> Selin Kaya (selin@example.com)</p>\n      <div style=\"padding:14px;background:#FAFBF6;border:1px solid #DDE3CE;border-radius:12px;white-space:pre-line;\">\n        Hello! Can we order 15 custom hoodies for our studio team?\n      </div>\n    \n      </div>\n      <div style=\"padding:16px 24px;background:#F4F6EE;border-top:1px solid #DDE3CE;font-size:12px;color:#5E684B;\">\n        Miniba Atelier · Questions? Reply to mohsin13awan@gmail.com\n      </div>\n    </div>\n  </body>\n</html>",
+      "status": "queued_for_gmail",
+      "deliveryChannel": "pending",
+      "createdAt": "2026-12-01T19:15:17.594Z"
+    }
+  ]
 }

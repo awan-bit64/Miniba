@@ -13,6 +13,15 @@ export type ApprovalStatus =
   | 'approved'
   | 'changes_requested';
 
+export type OrderStatus =
+  | 'pending'
+  | 'processing'
+  | 'on_hold'
+  | 'completed'
+  | 'cancelled'
+  | 'refunded'
+  | 'failed';
+
 export type OrderProductionStatus =
   | 'new_order'
   | 'awaiting_approval'
@@ -23,6 +32,43 @@ export type OrderProductionStatus =
   | 'quality_control'
   | 'shipped'
   | 'delivered';
+
+export interface OrderStatusHistoryEntry {
+  id: string;
+  status: OrderStatus;
+  previousStatus?: OrderStatus;
+  note?: string;
+  changedBy: string;
+  createdAt: string;
+  emailNotificationId?: string;
+}
+
+export type EmailNotificationType =
+  | 'order_placed_customer'
+  | 'order_placed_admin'
+  | 'order_status_updated_customer'
+  | 'order_status_updated_admin'
+  | 'contact_message_admin'
+  | 'new_review_admin'
+  | 'admin_test';
+
+export interface EmailNotificationRecord {
+  id: string;
+  type: EmailNotificationType;
+  recipientEmail: string;
+  recipientRole: 'customer' | 'admin';
+  orderId?: string;
+  orderCode?: string;
+  subject: string;
+  textBody: string;
+  htmlBody: string;
+  status: 'sent' | 'queued_for_gmail' | 'failed';
+  deliveryChannel: 'smtp' | 'gmail_api' | 'pending';
+  gmailMessageId?: string;
+  errorMessage?: string;
+  createdAt: string;
+  sentAt?: string;
+}
 
 export interface Product {
   id: string;
@@ -256,6 +302,8 @@ export interface OrderRecord {
   trackingNumber?: string;
   paymentMethod: 'wave' | 'bank_transfer' | 'cash_on_delivery';
   paymentStatus: 'awaiting_wave_integration' | 'awaiting_transfer' | 'cash_on_delivery' | 'paid';
+  orderStatus: OrderStatus;
+  statusHistory?: OrderStatusHistoryEntry[];
   productionStatus: OrderProductionStatus;
   requiresApproval?: boolean;
   approvalStatus?: ApprovalStatus;
@@ -308,6 +356,7 @@ export interface SiteContent {
   whatsappPhone: string;
   displayPhone: string;
   contactEmail: string;
+  adminNotificationEmail?: string;
   instagramHandle: string;
   atelierAddress: string;
   workingHours: string;
@@ -320,6 +369,9 @@ export interface IntegrationStatus {
   waveConfigured: boolean;
   cargoApiConfigured: boolean;
   cargoProviderName: string;
+  adminEmail?: string;
+  smtpConfigured?: boolean;
+  gmailOAuthConfigured?: boolean;
 }
 
 export interface CustomerUser {

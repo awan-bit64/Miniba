@@ -30,6 +30,7 @@ import {
   localizeGarmentType,
   trEnFr,
 } from '../i18n/translations';
+import { localizeOrderStatus, ORDER_STATUS_META } from '../utils/orderStatus';
 import { SafeImage } from './SafeImage';
 
 interface CheckoutPageProps {
@@ -45,6 +46,7 @@ interface CheckoutPageProps {
   currency: Currency;
   onBack: () => void;
   onOpenLegal: (slug: string) => void;
+  onOpenDashboard?: () => void;
   onOrderCompleted: (order: OrderRecord) => void;
 }
 
@@ -61,6 +63,7 @@ export function CheckoutPage({
   currency,
   onBack,
   onOpenLegal,
+  onOpenDashboard,
   onOrderCompleted,
 }: CheckoutPageProps) {
   const [customerName, setCustomerName] = useState(customerUser?.name || '');
@@ -234,23 +237,52 @@ export function CheckoutPage({
 
   if (confirmedOrder) {
     const { order, gatewayNotice } = confirmedOrder;
+    const statusMeta = ORDER_STATUS_META[order.orderStatus] || ORDER_STATUS_META.pending;
     return (
       <div className="max-w-2xl mx-auto px-4 sm:px-6 py-16">
         <div
           data-testid="order-confirmation-card"
           className="rounded-[32px] border border-[#DDE3CE] bg-white p-8 sm:p-10 space-y-6 shadow-sm"
         >
-          <div className="flex items-center gap-3 text-[#263214]">
-            <CheckCircle2 className="w-7 h-7 text-[#587223] shrink-0" />
-            <div>
-              <p className="text-xs text-[#5E684B] uppercase tracking-wider">
-                {trEnFr(lang, 'Sipariş Kaydedildi', 'Order Confirmed', 'Commande Enregistrée')}
-              </p>
-              <h1 className="font-editorial text-3xl text-[#263214]">
-                {trEnFr(lang, 'Sipariş No', 'Order No', 'N° de commande')}:{' '}
-                <span className="font-mono text-2xl">{order.orderCode}</span>
-              </h1>
+          <div className="flex flex-wrap items-center justify-between gap-3 text-[#263214]">
+            <div className="flex items-center gap-3">
+              <CheckCircle2 className="w-7 h-7 text-[#587223] shrink-0" />
+              <div>
+                <p className="text-xs text-[#5E684B] uppercase tracking-wider">
+                  {trEnFr(lang, 'Sipariş Kaydedildi', 'Order Confirmed', 'Commande Enregistrée')}
+                </p>
+                <h1 className="font-editorial text-3xl text-[#263214]">
+                  {trEnFr(lang, 'Sipariş No', 'Order No', 'N° de commande')}:{' '}
+                  <span className="font-mono text-2xl">{order.orderCode}</span>
+                </h1>
+              </div>
             </div>
+            <span
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-xs font-semibold ${statusMeta.badgeClass}`}
+            >
+              <span className={`w-2 h-2 rounded-full ${statusMeta.dotClass}`} />
+              <span>{localizeOrderStatus(order.orderStatus, lang)}</span>
+            </span>
+          </div>
+
+          <div className="p-3.5 rounded-[18px] bg-[#F2F4EB] border border-[#C9D29F] text-xs text-[#263214] flex flex-wrap items-center justify-between gap-3">
+            <span>
+              {trEnFr(
+                lang,
+                `Sipariş onay e-postası ${order.customerEmail} adresiniz için oluşturuldu; atölye bildirimi de yöneticiye iletildi.`,
+                `Order confirmation email created for ${order.customerEmail}, and store admin has been notified.`,
+                `Confirmation e-mail créée pour ${order.customerEmail} et l’administrateur a été notifié.`
+              )}
+            </span>
+            {onOpenDashboard && (
+              <button
+                type="button"
+                onClick={onOpenDashboard}
+                className="px-4 py-1.5 rounded-full bg-[#587223] text-[#FAFBF6] text-[11px] font-medium hover:bg-[#435818]"
+              >
+                {trEnFr(lang, 'Sipariş Panelime Git', 'Open My Dashboard', 'Ouvrir Mon Espace')}
+              </button>
+            )}
           </div>
 
           {order.requiresApproval && (

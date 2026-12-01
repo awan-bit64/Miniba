@@ -36,6 +36,7 @@ import {
   PRODUCTION_STATUS_ORDER,
   trEnFr,
 } from '../i18n/translations';
+import { localizeOrderStatus, ORDER_STATUS_META } from '../utils/orderStatus';
 import { SafeImage } from './SafeImage';
 
 // 1. ABOUT & FAQ PAGE
@@ -146,12 +147,37 @@ export function ContactPage({
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [message, setMessage] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim() || !message.trim()) return;
-    setSent(true);
+    if (!name.trim() || !email.trim() || !message.trim()) return;
+    setError(null);
+    setSending(true);
+    try {
+      const res = await fetch('/api/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, email, message }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(
+          data.error ||
+            trEnFr(lang, 'Mesaj gönderilemedi.', 'Could not send message.', 'Échec de l’envoi.')
+        );
+      } else {
+        setSent(true);
+      }
+    } catch {
+      setError(
+        trEnFr(lang, 'Bağlantı hatası oluştu.', 'Network error.', 'Erreur réseau.')
+      );
+    } finally {
+      setSending(false);
+    }
   }
 
   return (
@@ -287,11 +313,15 @@ export function ContactPage({
                     className="w-full px-3.5 py-2.5 border border-[#D4DCC1] text-sm focus:outline-none focus:border-[#587223]"
                   />
                 </div>
+                {error && <p className="text-xs text-red-700">{error}</p>}
                 <button
                   type="submit"
-                  className="px-6 py-3 bg-[#587223] text-[#FAFBF6] text-xs font-medium hover:bg-[#435818] transition-colors"
+                  disabled={sending}
+                  className="px-6 py-3 rounded-full bg-[#587223] text-[#FAFBF6] text-xs font-medium hover:bg-[#435818] transition-colors disabled:opacity-60"
                 >
-                  {trEnFr(lang, 'Gönder', 'Send Message', 'Envoyer')}
+                  {sending
+                    ? trEnFr(lang, 'Gönderiliyor...', 'Sending...', 'Envoi...')
+                    : trEnFr(lang, 'Gönder', 'Send Message', 'Envoyer')}
                 </button>
               </form>
             )}
@@ -420,16 +450,47 @@ export function OrderTrackPage({
               </p>
               <p className="font-mono text-lg font-semibold text-[#263214]">{order.orderCode}</p>
             </div>
-            <div className="text-right">
+            <div className="text-right space-y-1">
               <p className="text-xs text-[#5E684B]">
-                {trEnFr(lang, 'Güncel Durum', 'Current Status', 'Statut actuel')}
+                {trEnFr(lang, 'Sipariş Durumu', 'Order Status', 'Statut de la commande')}
               </p>
-              <p className="text-sm font-semibold text-[#587223]">
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-semibold ${
+                  (ORDER_STATUS_META[order.orderStatus] || ORDER_STATUS_META.pending).badgeClass
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    (ORDER_STATUS_META[order.orderStatus] || ORDER_STATUS_META.pending).dotClass
+                  }`}
+                />
+                {localizeOrderStatus(order.orderStatus, lang)}
+              </span>
+              <p className="text-[11px] text-[#587223]">
                 {PRODUCTION_STATUS_LABELS[order.productionStatus]?.[lang] ||
                   PRODUCTION_STATUS_LABELS[order.productionStatus]?.tr}
               </p>
             </div>
           </div>
+
+          {order.statusHistory && order.statusHistory.length > 0 && (
+            <div className="p-4 rounded-[18px] bg-[#FAFBF6] border border-[#DDE3CE] space-y-2">
+              <p className="text-xs font-semibold text-[#263214]">
+                {trEnFr(lang, 'Durum Güncellemeleri', 'Status History & Notes', 'Historique')}
+              </p>
+              {order.statusHistory.slice(0, 5).map((entry) => (
+                <div key={entry.id} className="text-xs text-[#4A5438] flex flex-wrap justify-between gap-2 border-t border-[#EAEEE0] pt-1.5 first:border-0 first:pt-0">
+                  <span>
+                    <strong>{localizeOrderStatus(entry.status, lang)}</strong>
+                    {entry.note ? ` — ${entry.note}` : ''}
+                  </span>
+                  <span className="text-[10px] text-[#76825F]">
+                    {new Date(entry.createdAt).toLocaleString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
 
           {order.requiresApproval && (
             <div className="p-3.5 bg-[#F2F4EB] border border-[#C9D29F] text-xs text-[#263214] flex items-start gap-2.5">
@@ -724,6 +785,7 @@ export function AccountModal({
   onAuthenticated,
   onLogout,
   onOpenTrack,
+  onOpenDashboard,
   onOpenAdmin,
 }: {
   open: boolean;
@@ -736,6 +798,7 @@ export function AccountModal({
   onAuthenticated: (user: CustomerUser, token: string) => void;
   onLogout: () => void;
   onOpenTrack: () => void;
+  onOpenDashboard: () => void;
   onOpenAdmin: () => void;
 }) {
   const [tab, setTab] = useState<'login' | 'register'>('login');
@@ -798,7 +861,7 @@ export function AccountModal({
       aria-modal="true"
       aria-label={trEnFr(lang, 'Hesabım', 'My Account', 'Mon Compte')}
     >
-      <div className="w-full max-w-md bg-[#FAFBF6] border border-[#DDE3CE] shadow-2xl p-6 sm:p-7 space-y-5">
+      <div className="w-full max-w-md rounded-[28px] bg-[#FAFBF6] border border-[#DDE3CE] shadow-2xl p-6 sm:p-7 space-y-5">
         <div className="flex items-center justify-between">
           <h2 className="font-editorial text-2xl text-[#263214]">
             {user
@@ -816,24 +879,40 @@ export function AccountModal({
 
         {user ? (
           <div className="space-y-4">
-            <div className="p-4 bg-white border border-[#DDE3CE] text-xs space-y-1">
+            <div className="p-4 rounded-[20px] bg-white border border-[#DDE3CE] text-xs space-y-1">
               <p className="font-semibold text-[#263214]">{user.name}</p>
               <p className="text-[#5E684B]">{user.email}</p>
               {user.phone && <p className="text-[#5E684B]">{user.phone}</p>}
             </div>
 
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenDashboard();
+              }}
+              className="w-full py-3 rounded-full bg-[#587223] text-[#FAFBF6] text-xs font-semibold hover:bg-[#435818] transition-colors"
+            >
+              {trEnFr(
+                lang,
+                'Müşteri Panelimi Aç (Siparişler & Durum)',
+                'Open My Dashboard (Orders & Status)',
+                'Ouvrir Mon Espace Client'
+              )}
+            </button>
+
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={loadMyOrders}
-                className="flex-1 py-2.5 bg-[#587223] text-[#FAFBF6] text-xs font-medium hover:bg-[#435818]"
+                className="flex-1 py-2.5 rounded-full bg-white border border-[#D4DCC1] text-[#263214] text-xs font-medium hover:border-[#587223]"
               >
-                {trEnFr(lang, 'Sipariş Geçmişimi Gör', 'View Order History', 'Voir mes commandes')}
+                {trEnFr(lang, 'Hızlı Sipariş Özeti', 'Quick Order Preview', 'Aperçu Commandes')}
               </button>
               <button
                 type="button"
                 onClick={onLogout}
-                className="px-3.5 py-2.5 border border-[#D4DCC1] text-xs inline-flex items-center gap-1.5 hover:border-[#587223]"
+                className="px-3.5 py-2.5 rounded-full border border-[#D4DCC1] text-xs inline-flex items-center gap-1.5 hover:border-[#587223]"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>{trEnFr(lang, 'Çıkış', 'Sign Out', 'Déconnexion')}</span>
@@ -852,23 +931,28 @@ export function AccountModal({
                     )}
                   </p>
                 ) : (
-                  orders.map((o) => (
-                    <div
-                      key={o.id}
-                      className="p-3 bg-white border border-[#DDE3CE] text-xs flex justify-between"
-                    >
-                      <div>
-                        <p className="font-mono font-semibold text-[#263214]">{o.orderCode}</p>
-                        <p className="text-[11px] text-[#5E684B]">
-                          {PRODUCTION_STATUS_LABELS[o.productionStatus]?.[lang] ||
-                            PRODUCTION_STATUS_LABELS[o.productionStatus]?.tr}
-                        </p>
+                  orders.map((o) => {
+                    const sm = ORDER_STATUS_META[o.orderStatus] || ORDER_STATUS_META.pending;
+                    return (
+                      <div
+                        key={o.id}
+                        className="p-3 rounded-[18px] bg-white border border-[#DDE3CE] text-xs flex justify-between items-center gap-2"
+                      >
+                        <div className="space-y-1">
+                          <p className="font-mono font-semibold text-[#263214]">{o.orderCode}</p>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-semibold ${sm.badgeClass}`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${sm.dotClass}`} />
+                            {localizeOrderStatus(o.orderStatus, lang)}
+                          </span>
+                        </div>
+                        <span className="font-semibold tabular-nums">
+                          {formatPrice(o.total, currency, lang, pricing?.exchangeRates)}
+                        </span>
                       </div>
-                      <span className="font-semibold tabular-nums">
-                        {formatPrice(o.total, currency, lang, pricing?.exchangeRates)}
-                      </span>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             )}

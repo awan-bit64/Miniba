@@ -1,4 +1,4 @@
-import type { LibraryPictureItem } from '../types';
+import type { LibraryPictureItem } from '../types.ts';
 
 function svgToDataUri(svg: string): string {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg.trim())}`;

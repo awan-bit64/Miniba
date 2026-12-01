@@ -7,7 +7,7 @@ import type {
   PricingConfig,
   TShirtColor,
   TShirtSize,
-} from '../types';
+} from '../types.ts';
 
 export interface TShirtPriceBreakdown {
   basePrice: number;

@@ -2,9 +2,10 @@ import 'dotenv/config';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer as createViteServer } from 'vite';
+import nodemailer from 'nodemailer';
 import {
   SEED_ARTWORKS,
   SEED_DISCOUNTS,
@@ -16,13 +17,25 @@ import {
   SEED_PRODUCTS,
   SEED_SITE_CONTENT,
   SEED_TEMPLATES,
-} from './src/data/seedData';
+} from './src/data/seedData.ts';
 import {
   calculateCartTotals,
   evaluateDesignApproval,
   evaluateDiscountCode,
   roundCurrency,
-} from './src/utils/pricing';
+} from './src/utils/pricing.ts';
+import {
+  ADMIN_PRIMARY_EMAIL,
+  buildOrderPlacedAdminEmail,
+  buildOrderPlacedCustomerEmail,
+  buildOrderStatusUpdatedEmail,
+  buildRawMimeMessage,
+  buildWebsiteContactAdminEmail,
+  buildWebsiteReviewAdminEmail,
+  deriveInitialOrderStatus,
+  isValidOrderStatus,
+  normalizeLegacyOrderStatus,
+} from './src/utils/orderStatus.ts';
 import type {
   ApprovalStatus,
   ArtworkItem,
@@ -31,6 +44,8 @@ import type {
   CustomerReview,
   DesignTemplate,
   DiscountCode,
+  EmailNotificationRecord,
+  EmailNotificationType,
   FaqItem,
   FontOption,
   GarmentType,
@@ -38,23 +53,36 @@ import type {
   LibraryPictureItem,
   OrderProductionStatus,
   OrderRecord,
+  OrderStatus,
   PricingConfig,
   Product,
   SiteContent,
   TShirtColor,
-} from './src/types';
+} from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const DATA_DIR = path.resolve(__dirname, 'data');
+
+function resolveWritableDataDir(): string {
+  const preferred = path.resolve(__dirname, 'data');
+  try {
+    fs.mkdirSync(path.resolve(preferred, 'uploads'), { recursive: true });
+    fs.mkdirSync(path.resolve(preferred, 'production'), { recursive: true });
+    return preferred;
+  } catch {
+    const fallback = path.join(os.tmpdir(), 'miniba-atelier-data');
+    fs.mkdirSync(path.resolve(fallback, 'uploads'), { recursive: true });
+    fs.mkdirSync(path.resolve(fallback, 'production'), { recursive: true });
+    return fallback;
+  }
+}
+
+const DATA_DIR = resolveWritableDataDir();
 const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
 const PRODUCTION_DIR = path.resolve(DATA_DIR, 'production');
 const STORE_PATH = path.resolve(DATA_DIR, 'store.json');
-
-fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-fs.mkdirSync(PRODUCTION_DIR, { recursive: true });
 
 interface StoredCustomer {
   id: string;
@@ -79,6 +107,7 @@ interface StoreSchema {
   orders: OrderRecord[];
   reviews: CustomerReview[];
   customers: StoredCustomer[];
+  emailNotifications: EmailNotificationRecord[];
   adminCredentialHash?: string;
 }
 
@@ -97,6 +126,7 @@ function createInitialStore(): StoreSchema {
     orders: [],
     reviews: [],
     customers: [],
+    emailNotifications: [],
   };
 }
 
@@ -105,9 +135,47 @@ function loadStore(): StoreSchema {
     if (fs.existsSync(STORE_PATH)) {
       const parsed = JSON.parse(fs.readFileSync(STORE_PATH, 'utf8')) as Partial<StoreSchema>;
       const initial = createInitialStore();
+      const mergedSiteContent: SiteContent = {
+        ...initial.siteContent,
+        ...(parsed.siteContent || {}),
+      };
+      if (
+        !mergedSiteContent.adminNotificationEmail ||
+        mergedSiteContent.adminNotificationEmail === 'iletisim@minibaatelier.com'
+      ) {
+        mergedSiteContent.adminNotificationEmail = ADMIN_PRIMARY_EMAIL;
+      }
+      if (mergedSiteContent.contactEmail === 'iletisim@minibaatelier.com') {
+        mergedSiteContent.contactEmail = ADMIN_PRIMARY_EMAIL;
+      }
+      const normalizedOrders: OrderRecord[] = Array.isArray(parsed.orders)
+        ? parsed.orders.map((ord) => {
+            const orderStatus = normalizeLegacyOrderStatus(ord);
+            const statusHistory =
+              Array.isArray(ord.statusHistory) && ord.statusHistory.length > 0
+                ? ord.statusHistory
+                : [
+                    {
+                      id: `hist-${ord.id}`,
+                      status: orderStatus,
+                      changedBy: 'System',
+                      createdAt: ord.createdAt || new Date().toISOString(),
+                    },
+                  ];
+            return {
+              ...ord,
+              orderStatus,
+              statusHistory,
+            };
+          })
+        : [];
       return {
         ...initial,
         ...parsed,
+        orders: normalizedOrders,
+        emailNotifications: Array.isArray(parsed.emailNotifications)
+          ? parsed.emailNotifications
+          : [],
         libraryPictures:
           Array.isArray(parsed.libraryPictures) && parsed.libraryPictures.length > 0
             ? parsed.libraryPictures
@@ -128,7 +196,7 @@ function loadStore(): StoreSchema {
             ...(parsed.pricing?.exchangeRates || {}),
           },
         },
-        siteContent: { ...initial.siteContent, ...(parsed.siteContent || {}) },
+        siteContent: mergedSiteContent,
       };
     }
   } catch (err) {
@@ -222,11 +290,104 @@ function requireCustomer(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+function getAdminNotificationEmail(): string {
+  const fromEnv = process.env.ADMIN_NOTIFICATION_EMAIL?.trim().toLowerCase();
+  if (fromEnv && fromEnv.includes('@')) return fromEnv;
+  const fromStore = store.siteContent.adminNotificationEmail?.trim().toLowerCase();
+  if (fromStore && fromStore.includes('@')) return fromStore;
+  return ADMIN_PRIMARY_EMAIL;
+}
+
+function isSmtpConfigured(): boolean {
+  return Boolean(
+    process.env.SMTP_HOST?.trim() &&
+      process.env.SMTP_USER?.trim() &&
+      process.env.SMTP_PASS?.trim()
+  );
+}
+
+let smtpTransport: ReturnType<typeof nodemailer.createTransport> | null = null;
+function getSmtpTransporter(): ReturnType<typeof nodemailer.createTransport> | null {
+  if (!isSmtpConfigured()) return null;
+  if (!smtpTransport) {
+    const port = Number(process.env.SMTP_PORT) || 587;
+    smtpTransport = nodemailer.createTransport({
+      host: process.env.SMTP_HOST!.trim(),
+      port,
+      secure: port === 465,
+      auth: {
+        user: process.env.SMTP_USER!.trim(),
+        pass: process.env.SMTP_PASS!.trim(),
+      },
+    });
+  }
+  return smtpTransport;
+}
+
+async function createAndDispatchEmailNotification(params: {
+  type: EmailNotificationType;
+  recipientEmail: string;
+  recipientRole: 'customer' | 'admin';
+  orderId?: string;
+  orderCode?: string;
+  subject: string;
+  textBody: string;
+  htmlBody: string;
+}): Promise<EmailNotificationRecord> {
+  const now = new Date().toISOString();
+  const record: EmailNotificationRecord = {
+    id: `mail-${crypto.randomUUID().slice(0, 10)}`,
+    type: params.type,
+    recipientEmail: params.recipientEmail.trim().toLowerCase(),
+    recipientRole: params.recipientRole,
+    orderId: params.orderId,
+    orderCode: params.orderCode,
+    subject: params.subject,
+    textBody: params.textBody,
+    htmlBody: params.htmlBody,
+    status: 'queued_for_gmail',
+    deliveryChannel: 'pending',
+    createdAt: now,
+  };
+
+  const transporter = getSmtpTransporter();
+  if (transporter) {
+    try {
+      const fromAddr = process.env.SMTP_FROM?.trim() || process.env.SMTP_USER!.trim();
+      const info = await transporter.sendMail({
+        from: `Miniba Atelier <${fromAddr}>`,
+        to: record.recipientEmail,
+        subject: record.subject,
+        text: record.textBody,
+        html: record.htmlBody,
+      });
+      record.status = 'sent';
+      record.deliveryChannel = 'smtp';
+      record.gmailMessageId = info.messageId;
+      record.sentAt = new Date().toISOString();
+    } catch (err) {
+      record.status = 'failed';
+      record.deliveryChannel = 'smtp';
+      record.errorMessage = err instanceof Error ? err.message : 'SMTP delivery failed';
+    }
+  }
+
+  store.emailNotifications.unshift(record);
+  if (store.emailNotifications.length > 250) {
+    store.emailNotifications = store.emailNotifications.slice(0, 250);
+  }
+  saveStore(store);
+  return record;
+}
+
 function getIntegrationStatus() {
   return {
     waveConfigured: Boolean(process.env.WAVE_API_KEY),
     cargoApiConfigured: Boolean(process.env.CARGO_API_KEY),
     cargoProviderName: process.env.CARGO_PROVIDER || 'Yurtiçi / Aras / MNG Kargo',
+    adminEmail: getAdminNotificationEmail(),
+    smtpConfigured: isSmtpConfigured(),
+    gmailOAuthConfigured: fs.existsSync(path.resolve(__dirname, 'firebase-applet-config.json')),
   };
 }
 
@@ -383,7 +544,7 @@ async function startServer() {
   });
 
   // --- Orders Creation & Tracking ---
-  app.post('/api/orders', (req, res) => {
+  app.post('/api/orders', async (req, res) => {
     try {
       const body = req.body as {
         customerName?: string;
@@ -577,6 +738,12 @@ async function startServer() {
           ? 'design_ready'
           : 'new_order';
 
+      const initialOrderStatus = deriveInitialOrderStatus({
+        paymentMethod,
+        paymentStatus,
+        requiresApproval: orderRequiresApproval,
+      });
+
       const newOrder: OrderRecord = {
         id: orderId,
         orderCode,
@@ -592,6 +759,18 @@ async function startServer() {
         cargoProvider: body.cargoProvider || 'yurtici',
         paymentMethod,
         paymentStatus,
+        orderStatus: initialOrderStatus,
+        statusHistory: [
+          {
+            id: `hist-${crypto.randomUUID().slice(0, 8)}`,
+            status: initialOrderStatus,
+            note: orderRequiresApproval
+              ? 'Order placed — queued for custom design approval.'
+              : 'Order placed by customer.',
+            changedBy: 'System',
+            createdAt: now,
+          },
+        ],
         productionStatus: initialProductionStatus,
         requiresApproval: orderRequiresApproval,
         approvalStatus,
@@ -610,12 +789,47 @@ async function startServer() {
       store.orders.unshift(newOrder);
       saveStore(store);
 
+      const adminEmail = getAdminNotificationEmail();
+      const customerEmailPayload = buildOrderPlacedCustomerEmail(newOrder);
+      const adminEmailPayload = buildOrderPlacedAdminEmail(newOrder, adminEmail);
+
+      const [customerNotification, adminNotification] = await Promise.all([
+        createAndDispatchEmailNotification({
+          type: 'order_placed_customer',
+          recipientRole: 'customer',
+          orderId: newOrder.id,
+          orderCode: newOrder.orderCode,
+          ...customerEmailPayload,
+        }),
+        createAndDispatchEmailNotification({
+          type: 'order_placed_admin',
+          recipientRole: 'admin',
+          orderId: newOrder.id,
+          orderCode: newOrder.orderCode,
+          ...adminEmailPayload,
+        }),
+      ]);
+
       const approvalSuffix = orderRequiresApproval
         ? ' Özel tasarım / özel renk seçiminiz atölye onay kuyruğuna iletildi; onaylanmazsa ödemeniz anında iade (cashback) edilir.'
         : '';
 
       res.status(201).json({
         order: newOrder,
+        emailNotifications: {
+          customer: {
+            id: customerNotification.id,
+            recipientEmail: customerNotification.recipientEmail,
+            status: customerNotification.status,
+            deliveryChannel: customerNotification.deliveryChannel,
+          },
+          admin: {
+            id: adminNotification.id,
+            recipientEmail: adminNotification.recipientEmail,
+            status: adminNotification.status,
+            deliveryChannel: adminNotification.deliveryChannel,
+          },
+        },
         gatewayNotice:
           paymentMethod === 'wave'
             ? `Siparişiniz Wave ödeme tercihiyle kaydedildi (Wave API entegrasyonu bağlandığında canlı ödeme linki otomatik aktif olacaktır).${approvalSuffix}`
@@ -650,6 +864,8 @@ async function startServer() {
         trackingNumber: order.trackingNumber,
         paymentMethod: order.paymentMethod,
         paymentStatus: order.paymentStatus,
+        orderStatus: order.orderStatus || normalizeLegacyOrderStatus(order),
+        statusHistory: order.statusHistory || [],
         productionStatus: order.productionStatus,
         requiresApproval: order.requiresApproval,
         approvalStatus: order.approvalStatus,
@@ -666,8 +882,42 @@ async function startServer() {
     });
   });
 
+  // --- Website Contact Form (Notifies Admin Email) ---
+  app.post('/api/contact', async (req, res) => {
+    const { name, email, message } = req.body as {
+      name?: string;
+      email?: string;
+      message?: string;
+    };
+    const cleanName = String(name || '').trim().slice(0, 120);
+    const cleanEmail = String(email || '').trim().toLowerCase().slice(0, 160);
+    const cleanMessage = String(message || '').trim().slice(0, 2000);
+    if (!cleanName || !cleanEmail || !cleanEmail.includes('@') || !cleanMessage) {
+      res.status(400).json({ error: 'Lütfen ad, geçerli e-posta ve mesaj alanlarını doldurun.' });
+      return;
+    }
+    const adminEmail = getAdminNotificationEmail();
+    const mailPayload = buildWebsiteContactAdminEmail({
+      name: cleanName,
+      email: cleanEmail,
+      message: cleanMessage,
+      adminEmail,
+    });
+    const notification = await createAndDispatchEmailNotification({
+      type: 'contact_message_admin',
+      recipientRole: 'admin',
+      ...mailPayload,
+    });
+    res.status(201).json({
+      ok: true,
+      notificationId: notification.id,
+      status: notification.status,
+      adminEmail,
+    });
+  });
+
   // --- Authentic Reviews Submission (moderated in Admin, never fabricated) ---
-  app.post('/api/reviews', (req, res) => {
+  app.post('/api/reviews', async (req, res) => {
     const { authorName, orderCode, productName, rating, comment } = req.body as {
       authorName?: string;
       orderCode?: string;
@@ -691,6 +941,22 @@ async function startServer() {
     };
     store.reviews.unshift(review);
     saveStore(store);
+
+    const adminEmail = getAdminNotificationEmail();
+    const reviewMail = buildWebsiteReviewAdminEmail({
+      authorName: review.authorName,
+      rating: review.rating,
+      productName: review.productName,
+      comment: review.comment,
+      adminEmail,
+    });
+    await createAndDispatchEmailNotification({
+      type: 'new_review_admin',
+      recipientRole: 'admin',
+      orderCode: review.orderCode,
+      ...reviewMail,
+    });
+
     res.status(201).json({
       review,
       message: 'Değerlendirmeniz alındı. Yönetici onayından sonra yayına alınacaktır.',
@@ -760,10 +1026,32 @@ async function startServer() {
 
   app.get('/api/auth/orders', requireCustomer, (req, res) => {
     const sess = getBearerSession(req)!;
-    const customerOrders = store.orders.filter(
-      (o) => o.customerId === sess.userId || o.customerEmail.toLowerCase() === sess.email
-    );
-    res.json({ orders: customerOrders });
+    const customerOrders = store.orders
+      .filter(
+        (o) => o.customerId === sess.userId || o.customerEmail.toLowerCase() === sess.email
+      )
+      .map((o) => ({
+        ...o,
+        orderStatus: o.orderStatus || normalizeLegacyOrderStatus(o),
+        statusHistory: o.statusHistory || [],
+      }));
+    const customerNotifications = store.emailNotifications
+      .filter(
+        (n) => n.recipientRole === 'customer' && n.recipientEmail.toLowerCase() === sess.email
+      )
+      .slice(0, 30)
+      .map((n) => ({
+        id: n.id,
+        type: n.type,
+        orderId: n.orderId,
+        orderCode: n.orderCode,
+        subject: n.subject,
+        status: n.status,
+        deliveryChannel: n.deliveryChannel,
+        createdAt: n.createdAt,
+        sentAt: n.sentAt,
+      }));
+    res.json({ orders: customerOrders, notifications: customerNotifications });
   });
 
   app.post('/api/auth/logout', (req, res) => {
@@ -774,14 +1062,59 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  // --- Admin Authentication (process.env.ADMIN_PASSWORD override + first-run claim bootstrap) ---
+  // --- Admin Authentication (Google Admin Account + ADMIN_PASSWORD override + first-run claim) ---
   app.get('/api/admin/status', (_req, res) => {
     const envConfigured = Boolean(process.env.ADMIN_PASSWORD && process.env.ADMIN_PASSWORD.trim().length > 0);
     const claimed = Boolean(store.adminCredentialHash);
     res.json({
       envConfigured,
       needsSetup: !envConfigured && !claimed,
+      adminEmail: getAdminNotificationEmail(),
+      gmailOAuthConfigured: fs.existsSync(path.resolve(__dirname, 'firebase-applet-config.json')),
     });
+  });
+
+  app.post('/api/admin/google-login', async (req, res) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const tokenFromHeader = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      const accessToken = tokenFromHeader || String((req.body as { accessToken?: string })?.accessToken || '').trim();
+      if (!accessToken) {
+        res.status(400).json({ error: 'Google access token is required.' });
+        return;
+      }
+
+      const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!userInfoRes.ok) {
+        res.status(401).json({ error: 'Could not verify Google account session.' });
+        return;
+      }
+      const profile = (await userInfoRes.json()) as {
+        email?: string;
+        email_verified?: boolean;
+        sub?: string;
+      };
+
+      const expectedAdminEmail = getAdminNotificationEmail();
+      if (
+        !profile.email ||
+        profile.email_verified !== true ||
+        profile.email.toLowerCase() !== expectedAdminEmail.toLowerCase()
+      ) {
+        res.status(403).json({
+          error: `Only the authorized admin Google account (${expectedAdminEmail}) can access the Admin Dashboard.`,
+        });
+        return;
+      }
+
+      const token = createSession('admin', profile.sub || 'admin', expectedAdminEmail);
+      res.json({ token, adminEmail: expectedAdminEmail });
+    } catch (err) {
+      console.error('Google admin login error:', err);
+      res.status(500).json({ error: 'Google sign-in verification failed.' });
+    }
   });
 
   app.post('/api/admin/bootstrap', (req, res) => {
@@ -797,8 +1130,13 @@ async function startServer() {
     }
     store.adminCredentialHash = hashPassword(password);
     saveStore(store);
-    const token = createSession('admin', 'admin', 'admin@minibaatelier.com');
-    res.status(201).json({ token, message: 'Yönetici şifresi oluşturuldu ve giriş yapıldı.' });
+    const adminEmail = getAdminNotificationEmail();
+    const token = createSession('admin', 'admin', adminEmail);
+    res.status(201).json({
+      token,
+      adminEmail,
+      message: 'Yönetici şifresi oluşturuldu ve giriş yapıldı.',
+    });
   });
 
   app.post('/api/admin/login', (req, res) => {
@@ -822,8 +1160,9 @@ async function startServer() {
       res.status(401).json({ error: 'Yönetici şifresi hatalı.' });
       return;
     }
-    const token = createSession('admin', 'admin', 'admin@minibaatelier.com');
-    res.json({ token });
+    const adminEmail = getAdminNotificationEmail();
+    const token = createSession('admin', 'admin', adminEmail);
+    res.json({ token, adminEmail });
   });
 
   app.post('/api/admin/logout', requireAdmin, (req, res) => {
@@ -877,6 +1216,8 @@ async function startServer() {
           (o) => o.customerId === c.id || o.customerEmail === c.email
         ).length,
       })),
+      emailNotifications: store.emailNotifications.slice(0, 100),
+      adminEmail: getAdminNotificationEmail(),
       integrations: getIntegrationStatus(),
       analytics: {
         totalRevenue,
@@ -1016,14 +1357,17 @@ async function startServer() {
     res.json({ pricing: store.pricing });
   });
 
-  // Admin Order Status, Approval & Tracking Update
-  app.patch('/api/admin/orders/:id', requireAdmin, (req, res) => {
+  // Admin Order Status (WooCommerce-style), Approval, Production & Tracking Update
+  app.patch('/api/admin/orders/:id', requireAdmin, async (req, res) => {
     const order = store.orders.find((o) => o.id === req.params.id);
     if (!order) {
       res.status(404).json({ error: 'Sipariş bulunamadı.' });
       return;
     }
     const {
+      orderStatus,
+      statusNote,
+      notifyCustomer,
       productionStatus,
       paymentStatus,
       approvalStatus,
@@ -1031,6 +1375,9 @@ async function startServer() {
       trackingNumber,
       cargoProvider,
     } = req.body as {
+      orderStatus?: OrderStatus;
+      statusNote?: string;
+      notifyCustomer?: boolean;
       productionStatus?: OrderProductionStatus;
       paymentStatus?: OrderRecord['paymentStatus'];
       approvalStatus?: ApprovalStatus;
@@ -1038,20 +1385,166 @@ async function startServer() {
       trackingNumber?: string;
       cargoProvider?: OrderRecord['cargoProvider'];
     };
+
+    const previousStatus = order.orderStatus || normalizeLegacyOrderStatus(order);
+    let nextOrderStatus: OrderStatus = previousStatus;
+
+    if (orderStatus !== undefined) {
+      if (!isValidOrderStatus(orderStatus)) {
+        res.status(400).json({ error: 'Geçersiz sipariş durumu.' });
+        return;
+      }
+      nextOrderStatus = orderStatus;
+    }
+
     if (approvalStatus) {
       order.approvalStatus = approvalStatus;
-      if (approvalStatus === 'approved' && order.productionStatus === 'awaiting_approval') {
-        order.productionStatus = 'design_ready';
+      if (approvalStatus === 'approved') {
+        if (order.productionStatus === 'awaiting_approval') {
+          order.productionStatus = 'design_ready';
+        }
+        if (orderStatus === undefined && previousStatus === 'on_hold') {
+          nextOrderStatus = 'processing';
+        }
       }
     }
     if (approvalNote !== undefined) order.approvalNote = approvalNote.trim().slice(0, 300);
-    if (productionStatus) order.productionStatus = productionStatus;
+    if (productionStatus) {
+      order.productionStatus = productionStatus;
+      if (orderStatus === undefined && productionStatus === 'delivered') {
+        nextOrderStatus = 'completed';
+      }
+    }
     if (paymentStatus) order.paymentStatus = paymentStatus;
     if (trackingNumber !== undefined) order.trackingNumber = trackingNumber.trim().slice(0, 64);
     if (cargoProvider) order.cargoProvider = cargoProvider;
-    order.updatedAt = new Date().toISOString();
+
+    const cleanNote = typeof statusNote === 'string' ? statusNote.trim().slice(0, 400) : '';
+    const statusChanged = nextOrderStatus !== previousStatus;
+    const now = new Date().toISOString();
+    order.orderStatus = nextOrderStatus;
+    order.updatedAt = now;
+
+    if (!Array.isArray(order.statusHistory)) {
+      order.statusHistory = [];
+    }
+
+    let statusEmailNotification: EmailNotificationRecord | null = null;
+    if (statusChanged || cleanNote) {
+      const sess = getBearerSession(req);
+      if (notifyCustomer !== false) {
+        const emailPayload = buildOrderStatusUpdatedEmail({
+          order,
+          previousStatus,
+          newStatus: nextOrderStatus,
+          note: cleanNote || undefined,
+        });
+        statusEmailNotification = await createAndDispatchEmailNotification({
+          type: 'order_status_updated_customer',
+          recipientRole: 'customer',
+          orderId: order.id,
+          orderCode: order.orderCode,
+          ...emailPayload,
+        });
+      }
+
+      order.statusHistory.unshift({
+        id: `hist-${crypto.randomUUID().slice(0, 8)}`,
+        status: nextOrderStatus,
+        previousStatus: statusChanged ? previousStatus : undefined,
+        note: cleanNote || undefined,
+        changedBy: sess?.email || getAdminNotificationEmail(),
+        createdAt: now,
+        emailNotificationId: statusEmailNotification?.id,
+      });
+    }
+
     saveStore(store);
-    res.json({ order });
+    res.json({ order, statusEmailNotification });
+  });
+
+  // Admin Send Stored Email Notification via Connected Gmail OAuth Token
+  app.post('/api/admin/email/send-via-gmail', requireAdmin, async (req, res) => {
+    try {
+      const googleToken = String(req.headers['x-google-access-token'] || '').trim();
+      const { notificationId } = req.body as { notificationId?: string };
+      if (!googleToken) {
+        res.status(401).json({ error: 'Gmail access token missing. Please sign in with Google first.' });
+        return;
+      }
+      if (!notificationId) {
+        res.status(400).json({ error: 'notificationId is required.' });
+        return;
+      }
+
+      const notification = store.emailNotifications.find((n) => n.id === notificationId);
+      if (!notification) {
+        res.status(404).json({ error: 'Email notification record not found.' });
+        return;
+      }
+
+      const raw = buildRawMimeMessage({
+        to: notification.recipientEmail,
+        from: getAdminNotificationEmail(),
+        subject: notification.subject,
+        textBody: notification.textBody,
+        htmlBody: notification.htmlBody,
+      });
+
+      const gmailRes = await fetch(
+        'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${googleToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ raw }),
+        }
+      );
+
+      if (!gmailRes.ok) {
+        const errBody = await gmailRes.text().catch(() => '');
+        notification.status = 'failed';
+        notification.deliveryChannel = 'gmail_api';
+        notification.errorMessage = `Gmail API ${gmailRes.status}: ${errBody.slice(0, 180)}`;
+        saveStore(store);
+        res.status(gmailRes.status === 401 ? 401 : 502).json({
+          error:
+            gmailRes.status === 401
+              ? 'Gmail session expired. Please reconnect your Google account.'
+              : 'Gmail delivery failed. Please check your Gmail connection.',
+          notification,
+        });
+        return;
+      }
+
+      const sentData = (await gmailRes.json()) as { id?: string };
+      notification.status = 'sent';
+      notification.deliveryChannel = 'gmail_api';
+      notification.gmailMessageId = sentData.id;
+      notification.errorMessage = undefined;
+      notification.sentAt = new Date().toISOString();
+      saveStore(store);
+      res.json({ notification });
+    } catch (err) {
+      console.error('Gmail send error:', err);
+      res.status(500).json({ error: 'Could not send email via Gmail.' });
+    }
+  });
+
+  // Admin Create Test Notification addressed to mohsin13awan@gmail.com
+  app.post('/api/admin/email/test', requireAdmin, async (_req, res) => {
+    const adminEmail = getAdminNotificationEmail();
+    const notification = await createAndDispatchEmailNotification({
+      type: 'admin_test',
+      recipientRole: 'admin',
+      recipientEmail: adminEmail,
+      subject: '[Miniba Atelier] Admin Notification Test',
+      textBody: `This is a live test notification confirming that Miniba Atelier website alerts and new order emails are connected to ${adminEmail}.`,
+      htmlBody: `<p>This is a live test notification confirming that <strong>Miniba Atelier</strong> website alerts and new order emails are connected to <strong>${adminEmail}</strong>.</p>`,
+    });
+    res.status(201).json({ notification });
   });
 
   // Admin Atelier Library Pictures CRUD
@@ -1190,13 +1683,26 @@ async function startServer() {
   });
 
   // --- Mount Vite middleware (dev) or static dist (prod) ---
-  if (process.env.NODE_ENV === 'production') {
-    const distPath = path.resolve(__dirname, 'dist');
+  const distPath = path.resolve(__dirname, 'dist');
+  const hasDistBuild = fs.existsSync(path.join(distPath, 'index.html'));
+  const isProduction =
+    hasDistBuild &&
+    (process.env.NODE_ENV === 'production' ||
+      process.env.npm_lifecycle_event === 'start' ||
+      (Boolean(process.env.K_SERVICE) && process.env.NODE_ENV !== 'development'));
+
+  const imagesDir = path.resolve(__dirname, 'src', 'assets', 'images');
+  if (fs.existsSync(imagesDir)) {
+    app.use('/src/assets/images', express.static(imagesDir, { maxAge: '7d' }));
+  }
+
+  if (isProduction) {
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
